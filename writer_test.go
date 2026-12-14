@@ -349,18 +349,22 @@ func TestSkippedLinesAreNotWrittenAndTheFeedStaysOpen(t *testing.T) {
 	dir := t.TempDir()
 	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir})})
 	before, _ := os.ReadFile(one(t, dir))
-	// msg and file escape to over 8 KiB with no detail left to cut.
-	err := r.Note(Note{Level: LevelInfo, Msg: strings.Repeat(`"`, MaxMsg), File: strings.Repeat(`\`, MaxFile)})
+	// A command and a URL of quotes each escape to twice their length, past
+	// 8 KiB together, and an action has nothing to shorten.
+	err := r.Action(Action{Label: "Run", Command: strings.Repeat(`"`, MaxCommand), URL: "https://example.com/" + strings.Repeat(`"`, MaxURL-20)})
 	var trunc *TruncatedError
-	if err != nil && (!errors.As(err, &trunc) || !trunc.Skipped) {
-		t.Fatalf("Note: %v", err)
-	}
-	if err == nil {
-		t.Skip("the note fit; the limit leaves no skippable note")
+	if !errors.As(err, &trunc) || !trunc.Skipped || trunc.Kind != "action" {
+		t.Fatalf("Action: %v, want a skipped *TruncatedError", err)
 	}
 	after, _ := os.ReadFile(one(t, dir))
 	if !bytes.Equal(before, after) || !r.Enabled() || r.Err() == nil {
 		t.Errorf("a skipped line changes nothing but Err: grew %d bytes, enabled %v, err %v", len(after)-len(before), r.Enabled(), r.Err())
+	}
+	if err := r.Status(Record{State: Working, Msg: "still writing"}); err != nil {
+		t.Fatal(err)
+	}
+	if after2, _ := os.ReadFile(one(t, dir)); len(after2) <= len(after) {
+		t.Error("the feed stays open after a skipped line")
 	}
 }
 
