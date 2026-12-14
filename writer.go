@@ -199,7 +199,7 @@ func (r *Run) Status(rec Record) error {
 		return nil
 	}
 	rec.T = stamp(r.now())
-	r.write("status", rec)
+	err := r.write("status", rec)
 	if rec.ID == "" && rec.State != Clear {
 		progress := rec.Progress
 		if progress == nil && rec.Done != nil {
@@ -207,7 +207,7 @@ func (r *Run) Status(rec Record) error {
 		}
 		r.report(osc7501.Report{State: osc7501.State(rec.State), Kind: osc7501.Kind(rec.Kind), Progress: progress, Title: rec.Title, Msg: rec.Msg})
 	}
-	return nil
+	return err
 }
 
 // Link records a place to look, for the record l.ID or the whole run.
@@ -218,11 +218,11 @@ func (r *Run) Link(l Link) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.ended {
-		l.T = stamp(r.now())
-		r.write("link", l)
+	if r.ended {
+		return nil
 	}
-	return nil
+	l.T = stamp(r.now())
+	return r.write("link", l)
 }
 
 // Action records what would unblock the record a.ID. Its command must be one
@@ -234,11 +234,11 @@ func (r *Run) Action(a Action) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.ended {
-		a.T = stamp(r.now())
-		r.write("action", a)
+	if r.ended {
+		return nil
 	}
-	return nil
+	a.T = stamp(r.now())
+	return r.write("action", a)
 }
 
 // Note records a milestone or a diagnostic.
@@ -251,11 +251,11 @@ func (r *Run) Note(n Note) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.ended {
-		n.T = stamp(r.now())
-		r.write("note", n)
+	if r.ended {
+		return nil
 	}
-	return nil
+	n.T = stamp(r.now())
+	return r.write("note", n)
 }
 
 // End writes the run's last line and closes its file. An error from
@@ -287,16 +287,22 @@ func (r *Run) End(e End) error {
 	return cutErr
 }
 
-// TruncatedError says a line was written shorter than given, to stay under
-// MaxLine: a note's detail was cut, or an end's outcome lost the keys in
-// Dropped. The line was written; an End that returns it has ended the run.
+// TruncatedError says a line did not fit MaxLine once JSON escaping was
+// applied. Unless Skipped, it was written shorter: a note's detail was cut,
+// or an end's outcome lost the keys in Dropped, and an End that returns it
+// has ended the run. A Skipped line was not written; the feed stays open.
+// Every method that writes a line returns it, and Err keeps the last one.
 type TruncatedError struct {
-	Kind    string   // "note" or "end"
+	Kind    string   // the line's type
 	Dropped []string // outcome keys left out of an end
+	Skipped bool
 }
 
 func (e *TruncatedError) Error() string {
-	if e.Kind == "end" {
+	switch {
+	case e.Skipped:
+		return fmt.Sprintf("statusfeed: %s line over %d bytes; skipped", e.Kind, MaxLine)
+	case len(e.Dropped) > 0:
 		return fmt.Sprintf("statusfeed: end line over %d bytes; dropped outcome keys %s", MaxLine, strings.Join(e.Dropped, ", "))
 	}
 	return fmt.Sprintf("statusfeed: %s line over %d bytes; shortened it", e.Kind, MaxLine)
@@ -349,14 +355,14 @@ func encode(kind string, v any) ([]byte, error) {
 		switch x := v.(type) {
 		case Note:
 			if x.Detail == "" {
-				return nil, fmt.Errorf("statusfeed: note line over %d bytes; skipped", MaxLine)
+				return nil, &TruncatedError{Kind: kind, Skipped: true}
 			}
 			x.Detail = cut(x.Detail, len(x.Detail)/2)
 			shortened = true
 			v = x
 		case End:
 			if len(x.Outcome) == 0 {
-				return nil, fmt.Errorf("statusfeed: end line over %d bytes; skipped", MaxLine)
+				return nil, &TruncatedError{Kind: kind, Skipped: true}
 			}
 			keys := make([]string, 0, len(x.Outcome))
 			for k := range x.Outcome {
@@ -372,7 +378,7 @@ func encode(kind string, v any) ([]byte, error) {
 			x.Outcome = o
 			v = x
 		default:
-			return nil, fmt.Errorf("statusfeed: %s line over %d bytes; skipped", kind, MaxLine)
+			return nil, &TruncatedError{Kind: kind, Skipped: true}
 		}
 	}
 }

@@ -20,7 +20,7 @@ Any other file expects:
 | `actions` | The latest action per `id`, in the order each `id` first had one |
 | `notes` | Notes in line order |
 | `end` | The `end` line, or `null` |
-| `ignored` | Every line ignored for breaking a rule: `{"line": <1-based>}`, in line order. Lines of unknown types are not listed, except after an `end`, where every line is listed |
+| `ignored` | Every line ignored for breaking a rule: `{"line": <1-based>}`, in line order. Lines of unknown types are not listed, except after an `end`, where every line is listed; a `run` line after the first is always listed |
 | `partial` | `true` when the last line had no line feed and was left unread; absent otherwise |
 
 Only keys SPEC.md defines appear, and never `type`: a key it does not define is dropped, from `run` and every entry. Optional keys a line did not carry, or carried as `null` or an empty string, are absent. `t` stays on every entry as written.

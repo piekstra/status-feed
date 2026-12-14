@@ -188,7 +188,11 @@ func TestKeepsLinesWithinTheLimit(t *testing.T) {
 	dir := t.TempDir()
 	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir})})
 	quotes := strings.Repeat(`"\`, MaxDetail/2)
-	r.Note(Note{Level: Fatal, Msg: strings.Repeat("é", MaxMsg), Detail: quotes, File: strings.Repeat("f", 2000)})
+	err := r.Note(Note{Level: Fatal, Msg: strings.Repeat("é", MaxMsg), Detail: quotes, File: strings.Repeat("f", 2000)})
+	var trunc *TruncatedError
+	if !errors.As(err, &trunc) || trunc.Kind != "note" || trunc.Skipped {
+		t.Errorf("Note: %v, want a *TruncatedError for a shortened note", err)
+	}
 	r.End(End{State: Done, Msg: "ok"})
 	feed, err := ReadFile(one(t, dir))
 	if err != nil {

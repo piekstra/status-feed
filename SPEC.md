@@ -171,7 +171,7 @@ A host:
 - Ignores the whole file when its first line is not a valid `run` line, its `feed` major version is one it does not know, or its `run` id is not the file's name without `.jsonl`.
 - Ignores any other line that is not a JSON object, lacks `type` or `t`, or breaks a rule above, and keeps reading.
 - Ignores types and keys it does not know: a newer minor version may add them.
-- Ignores every line after an `end` line, whatever its type, and every `run` line but the first.
+- Ignores, as lines that break the rules, every line after an `end` line whatever its type, and every `run` line but the first.
 - Reduces the lines in order: `status` replaces or clears records, `link` and `action` add or replace, `note` appends, `end` ends.
 
 A run is in one of three conditions:

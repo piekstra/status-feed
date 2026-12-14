@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // ErrNotFeed means a file's first line is not a run line this package can
@@ -65,24 +66,49 @@ func ReadFile(path string) (*Feed, error) {
 // with the reason) when the first line is not a valid run line of a known
 // major version; every later line that breaks a rule is listed in Ignored.
 func Read(r io.Reader) (*Feed, error) {
-	br := bufio.NewReader(r)
+	// The buffer holds one line at its limit, so a file without line feeds
+	// never makes the reader hold more than MaxLine bytes of it.
+	br := bufio.NewReaderSize(r, MaxLine)
 	feed := &Feed{Records: []Record{}, Links: []Link{}, Actions: []Action{}, Notes: []Note{}, Ignored: []Problem{}}
 	records := map[string]Record{}
 	n := 0
+	note := func(reason string) error {
+		if n == 1 && reason != "" {
+			return fmt.Errorf("%w: line 1: %s", ErrNotFeed, reason)
+		}
+		if reason != "" {
+			feed.Ignored = append(feed.Ignored, Problem{Line: n, Reason: reason})
+		}
+		return nil
+	}
 	for {
-		line, err := br.ReadBytes('\n')
+		line, err := br.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			// A line over the limit: skip through its line feed.
+			for errors.Is(err, bufio.ErrBufferFull) {
+				_, err = br.ReadSlice('\n')
+			}
+			if err == io.EOF {
+				feed.Partial = true
+				break
+			}
+			if err != nil {
+				return nil, err
+			}
+			n++
+			if err := note(fmt.Sprintf("over %d bytes", MaxLine)); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if len(line) > 0 && line[len(line)-1] != '\n' {
 			feed.Partial = true
 			break
 		}
 		if len(line) > 0 {
 			n++
-			reason := feed.apply(n, line, records)
-			if n == 1 && reason != "" {
-				return nil, fmt.Errorf("%w: line 1: %s", ErrNotFeed, reason)
-			}
-			if reason != "" {
-				feed.Ignored = append(feed.Ignored, Problem{Line: n, Reason: reason})
+			if err := note(feed.apply(n, line, records)); err != nil {
+				return nil, err
 			}
 		}
 		if err == io.EOF {
@@ -308,6 +334,9 @@ func duplicateKey(data []byte) (string, bool) {
 // strict decodes line into v, refusing a value of the wrong JSON type.
 // Unknown keys are allowed, as SPEC.md asks.
 func strict(line []byte, v any) error {
+	if !utf8.Valid(line) {
+		return errors.New("not valid UTF-8")
+	}
 	dec := json.NewDecoder(bytes.NewReader(line))
 	if err := dec.Decode(v); err != nil {
 		var te *json.UnmarshalTypeError
@@ -315,6 +344,9 @@ func strict(line []byte, v any) error {
 			return fmt.Errorf("%q has the wrong JSON type, want %s", te.Field, te.Type)
 		}
 		return errors.New("not a JSON object")
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("text after the JSON object")
 	}
 	return nil
 }
