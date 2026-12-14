@@ -653,6 +653,14 @@ fn get_str_map(m: &Map<String, Value>, key: &str) -> Result<BTreeMap<String, Str
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_read_error_leaves_its_cause_to_source() {
+        let e = ReadError::Io(io::Error::new(io::ErrorKind::PermissionDenied, "x"));
+        assert_eq!(e.to_string(), "reading the feed failed");
+        let cause = std::error::Error::source(&e).map(|c| c.to_string());
+        assert_eq!(cause.as_deref(), Some("x"));
+    }
+
     const RUN: &str = r#"{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"r1","app":"shipit","pid":1}"#;
 
     #[test]

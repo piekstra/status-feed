@@ -122,7 +122,7 @@ impl fmt::Display for Error {
         match self {
             Error::Invalid(why) => write!(f, "statusfeed: {why}"),
             Error::Truncated(t) => t.fmt(f),
-            Error::Io(e) => write!(f, "statusfeed: {e}"),
+            Error::Io(_) => f.write_str("statusfeed: writing the feed failed"),
         }
     }
 }
@@ -942,6 +942,17 @@ fn run_id_for(t: DateTime<Utc>, app: &str, pid: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_write_error_leaves_its_cause_to_source() {
+        let e = Error::Io(Arc::new(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "x",
+        )));
+        assert_eq!(e.to_string(), "statusfeed: writing the feed failed");
+        let cause = std::error::Error::source(&e).map(|c| c.to_string());
+        assert_eq!(cause.as_deref(), Some("x"));
+    }
 
     /// A status record the feed accepts is one OSC 7501 accepts too, so the
     /// terminal mirror never drops a report the feed kept, and the reverse.

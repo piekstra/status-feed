@@ -50,7 +50,7 @@ pub enum Rule {
     FeedVersion,
     /// A run line's `run`, which is not a run id.
     RunId,
-    /// An app name outside `[A-Za-z0-9_.+-]{1,32}`.
+    /// An app name outside `[A-Za-z0-9_.+-]{1,32}`, or an app on a clear.
     App,
     /// A run line's `pid`, which is missing.
     Pid,
@@ -276,6 +276,8 @@ pub(crate) fn check_id(id: &Option<String>) -> Result<(), Invalid> {
 pub(crate) fn check_record(r: &Record) -> Result<(), Invalid> {
     check_id(&r.id)?;
     if r.state == State::Clear {
+        // The encoder's list differs on purpose: a report has an app and no
+        // done, total or unit.
         let extra = [
             (r.kind.is_some(), Rule::Kind),
             (r.progress.is_some(), Rule::Progress),
@@ -635,13 +637,45 @@ mod tests {
             let e = got.as_ref().expect_err(&format!("case {i} is refused"));
             assert_eq!((e.rule(), e.to_string()), (*rule, why.clone()), "case {i}");
         }
-        // One case per place a check returns an error, plus five for the
-        // other fields a clear may hold and one for pidns beside boot. The
-        // finite-number outcome check has none: serde_json cannot hold a
-        // non-finite number.
-        let source = include_str!("rules.rs");
-        let sites = source.matches("Err(Invalid::new(").count() - 1;
-        assert_eq!(cases.len(), sites + 5 + 1, "a check site has no case");
+        // Every Rule has a case. `next` matches each variant with no
+        // wildcard, so a new one does not compile until it joins the walk,
+        // and the walk then fails until the table has a case for it.
+        fn next(r: Rule) -> Option<Rule> {
+            use Rule::*;
+            match r {
+                FeedVersion => Some(RunId),
+                RunId => Some(App),
+                App => Some(Pid),
+                Pid => Some(Parent),
+                Parent => Some(Identity),
+                Identity => Some(Title),
+                Title => Some(Version),
+                Version => Some(OriginKey),
+                OriginKey => Some(Origin),
+                Origin => Some(Id),
+                Id => Some(State),
+                State => Some(Kind),
+                Kind => Some(Progress),
+                Progress => Some(Count),
+                Count => Some(Unit),
+                Unit => Some(Msg),
+                Msg => Some(Label),
+                Label => Some(Rel),
+                Rel => Some(Url),
+                Url => Some(Command),
+                Command => Some(Detail),
+                Detail => Some(File),
+                File => Some(Line),
+                Line => Some(Expires),
+                Expires => Some(Outcome),
+                Outcome => None,
+            }
+        }
+        let mut rule = Some(Rule::FeedVersion);
+        while let Some(r) = rule {
+            assert!(cases.iter().any(|c| c.1 == r), "{r:?} has no case");
+            rule = next(r);
+        }
     }
 
     #[test]

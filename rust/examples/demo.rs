@@ -52,6 +52,12 @@ fn main() {
     );
     println!(
         "{}",
-        run.err().map_or_else(|| "ok".into(), |e| e.to_string())
+        run.err().map_or_else(
+            || "ok".into(),
+            |e| match std::error::Error::source(&e) {
+                Some(cause) => format!("{e}: {cause}"),
+                None => e.to_string(),
+            },
+        )
     );
 }
