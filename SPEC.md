@@ -22,7 +22,7 @@ OSC 7501 and OSC 9;4 travel through a pseudo-terminal. A program run by a coding
 : An absolute path to a directory the host created. A writer MUST treat an unset or empty value, a relative path, or a path that is not an existing directory as "no feed" and write nothing. A writer MUST NOT create the directory.
 
 `STATUS_FEED_PARENT`
-: The run id of the run that started this process, if any. A writer that starts a run MUST set it to its own run id in the environment of every child process it starts after the run begins, so the host can show a child run under its parent.
+: The run id of the run that started this process, if any. A writer that starts a run SHOULD set it to its own run id in the environment of the child processes it starts after the run begins, so the host can show a child run under its parent.
 
 A host sets `STATUS_FEED_DIR` in the environment of the processes it hosts. It SHOULD give each session, window or tab that it shows separately its own directory.
 
@@ -44,7 +44,9 @@ Every line has:
 | Key | Value |
 |---|---|
 | `type` | `run`, `status`, `link`, `action`, `note` or `end` |
-| `t` | When it was written: RFC 3339 in UTC with milliseconds, such as `2026-12-14T15:02:03.120Z` |
+| `t` | When it was written, as an RFC 3339 time. Writers write UTC with milliseconds, such as `2026-12-14T15:02:03.120Z`; readers accept any RFC 3339 time |
+
+A key whose value is `null` or an empty string counts as absent: `"id":""` is the root record, and a required key with either value is missing. A line in which any object has the same key twice breaks the rules.
 
 The first line is a `run` line. The last line of a run that ended normally is an `end` line. Lines are in the order they were written.
 
@@ -71,14 +73,14 @@ The first line of every feed.
 
 | Key | Required | Value |
 |---|---|---|
-| `feed` | yes | The spec version the file follows, `"MAJOR.MINOR"`: `"1.0"` for this one |
+| `feed` | yes | The spec version the file follows, `"MAJOR.MINOR"` in decimal digits: `"1.0"` for this one |
 | `run` | yes | The run id, equal to the file name without `.jsonl` |
 | `app` | yes | The program, `[A-Za-z0-9_.+-]{1,32}`, as installed (`terraform`, `shipit`). The same as OSC 7501's `app` |
 | `version` | no | The program's version, at most 64 bytes |
 | `title` | no | What this run does, for a person, at most 192 bytes |
 | `pid` | yes | The writer's process id |
 | `parent` | no | The value of `STATUS_FEED_PARENT` when the run began; a run id |
-| `origin` | no | An object holding the values of these environment variables when set, keyed by name: `TRACEPARENT`, `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `CODEX_TOOL_CALL_ID`. Each value at most 256 bytes. A host uses them to tie the run to an agent's session or tool call |
+| `origin` | no | An object holding the values of these environment variables when set, keyed by name: `TRACEPARENT`, `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `CODEX_TOOL_CALL_ID`. Each value at most 256 bytes. Keys match `[A-Z][A-Z0-9_]{0,63}`, so a later minor version can add names. A host uses them to tie the run to an agent's session or tool call |
 
 ```json
 {"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"20261214T150203Z-shipit-48211-a1b2","app":"shipit","version":"1.42.0","title":"release api 2.4.1 to production","pid":48211}
@@ -166,9 +168,10 @@ Nothing follows an `end` line.
 A host:
 
 - Reads lines as they are appended, and leaves a last line that has no line feed yet until it does.
-- Ignores the whole file when its first line is not a valid `run` line or its `feed` major version is one it does not know.
+- Ignores the whole file when its first line is not a valid `run` line, its `feed` major version is one it does not know, or its `run` id is not the file's name without `.jsonl`.
 - Ignores any other line that is not a JSON object, lacks `type` or `t`, or breaks a rule above, and keeps reading.
 - Ignores types and keys it does not know: a newer minor version may add them.
+- Ignores every line after an `end` line, whatever its type.
 - Reduces the lines in order: `status` replaces or clears records, `link` and `action` add or replace, `note` appends, `end` ends.
 
 A run is in one of three conditions:
@@ -186,7 +189,7 @@ The host owns the directory and decides how long files stay. A host SHOULD remov
 ## Security
 
 - The host creates the directory with mode `0700`; writers create files with mode `0600`.
-- A host opens feed files without following symbolic links and ignores files its user does not own.
+- A host opens feed files without following symbolic links, without blocking, and only when they are regular files its user owns. Anyone who can write in the directory chooses file names, so a host escapes them before printing them.
 - Writers MUST NOT put secrets, credentials, tokens or personal data in any field, including a command in an `action`.
 - A feed's writer may be a sandboxed program, and a host shows its `command` to a person who may run it outside the sandbox. The string rules keep what is displayed and what is copied the same; a host SHOULD still say which run asks for it.
 - A feed is untrusted input. A host renders text as text, opens only `https` and `http` URLs, and never runs a command on its own.

@@ -37,7 +37,7 @@ run.End(statusfeed.End{Exit: 0, State: statusfeed.Done, Msg: "api serves 2.4.1 i
 - With no `STATUS_FEED_DIR`, or after a failed write, every call still checks its input and writes no feed (terminal reports, when `Options.Terminal` is set, still go out). A feed never changes the program's output or exit code.
 - Child programs that also write feeds show under this run when they inherit `STATUS_FEED_PARENT`: set `Options.ExportParent` to put it in this process's environment, or pass `run.ChildEnv(env)` to each child you start.
 - Set `Options.Terminal` to standard error when it is a terminal, `TERM` is not `dumb` and the command is not printing machine-readable output: the root record and the end then also go to the terminal as OSC 7501 reports.
-- Call `End` just before exiting, with `Idle` when the program was interrupted. A run that never ends is shown as stopped without a report once its process is gone.
+- Call `End` just before exiting, with `Idle` when the program was interrupted. A run that never ends is shown as stopped without a report once its process is gone. `End` returns an error naming any outcome keys it had to drop to keep the line under 8 KiB, and puts back `STATUS_FEED_PARENT` when `ExportParent` set it.
 
 ## Reading feeds
 

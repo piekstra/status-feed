@@ -3,6 +3,7 @@ package statusfeed
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -149,6 +150,9 @@ func TestSetsParentForChildren(t *testing.T) {
 		t.Errorf("ChildEnv %v", child)
 	}
 	r.End(End{State: Done, Msg: "ok"})
+	if got := os.Getenv(EnvParent); got != "" {
+		t.Errorf("End puts %s back as it was, got %q", EnvParent, got)
+	}
 }
 
 func TestRefusesInvalidInput(t *testing.T) {
@@ -262,5 +266,36 @@ func TestRunIDsFitTheGrammar(t *testing.T) {
 	long := newRunID(time.Now(), strings.Repeat("a", 32))
 	if !ValidRunID(long) {
 		t.Errorf("%q (%d bytes) is not a valid run id", long, len(long))
+	}
+}
+
+func TestEndReportsDroppedOutcomeKeys(t *testing.T) {
+	dir := t.TempDir()
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir})})
+	outcome := map[string]any{}
+	for i := range MaxOutcome {
+		outcome[fmt.Sprintf("k%02d", i)] = strings.Repeat(`"`, MaxScalar)
+	}
+	err := r.End(End{State: Done, Msg: "ok", Outcome: outcome})
+	if err == nil || !strings.Contains(err.Error(), "dropped outcome keys") || !strings.Contains(err.Error(), "k31") {
+		t.Fatalf("End: %v, want the dropped keys named", err)
+	}
+	if r.Err() == nil {
+		t.Error("Err keeps the shortened line")
+	}
+	feed, ferr := ReadFile(one(t, dir))
+	if ferr != nil || feed.End == nil || len(feed.Ignored) != 0 {
+		t.Fatalf("the run still ends: %v %+v", ferr, feed)
+	}
+	if _, kept := feed.End.Outcome["k00"]; !kept || len(feed.End.Outcome) >= MaxOutcome {
+		t.Errorf("outcome kept %d keys", len(feed.End.Outcome))
+	}
+}
+
+func TestOriginKeysAreQuotedInErrors(t *testing.T) {
+	line := `{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"r1","app":"shipit","pid":1,"origin":{"\u001b]0;x\u0007":"v"}}` + "\n"
+	_, err := Read(strings.NewReader(line))
+	if err == nil || strings.ContainsRune(err.Error(), 0x1b) {
+		t.Fatalf("error %q must not carry a raw escape", err)
 	}
 }

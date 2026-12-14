@@ -18,6 +18,8 @@ import (
 
 var (
 	runID     = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$`)
+	feedVer   = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
+	originKey = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
 	relToken  = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 	outcomeID = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
 )
@@ -98,9 +100,9 @@ func commandOK(s string, limit int) bool {
 }
 
 func checkRun(r RunInfo) error {
-	major, _, ok := strings.Cut(r.Feed, ".")
+	major, _, _ := strings.Cut(r.Feed, ".")
 	switch {
-	case !ok || major == "":
+	case !feedVer.MatchString(r.Feed):
 		return fmt.Errorf("feed %q is not MAJOR.MINOR", r.Feed)
 	case major != strings.SplitN(Version, ".", 2)[0]:
 		return fmt.Errorf("feed major version %s is not one this reader knows", major)
@@ -116,6 +118,9 @@ func checkRun(r RunInfo) error {
 		return errors.New("title or version is over its limit or holds control characters")
 	}
 	for k, v := range r.Origin {
+		if !originKey.MatchString(k) {
+			return fmt.Errorf("origin key %q is not an environment variable name", k)
+		}
 		if !textOK(v, MaxOrigin, false) {
 			return fmt.Errorf("origin %s is over its limit or holds control characters", k)
 		}

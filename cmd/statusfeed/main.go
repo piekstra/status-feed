@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,7 +29,8 @@ Usage:
       names. A child run is shown under its parent.
   statusfeed validate <file>...
       Lists every line a reader would ignore, as file:line: reason.
-      Exits 1 when there is one.
+      Exits 1 when there is one. A host also ignores a file whose name is
+      not its run id; validate does not check the name.
 `
 
 func main() {
@@ -80,7 +82,7 @@ func show(args []string, stdout, stderr io.Writer) int {
 	for _, f := range files {
 		feed, err := statusfeed.ReadFile(f)
 		if errors.Is(err, statusfeed.ErrNotFeed) {
-			fmt.Fprintf(stderr, "statusfeed: skipping %s: %s\n", f, strings.TrimPrefix(err.Error(), "statusfeed: "))
+			fmt.Fprintf(stderr, "statusfeed: skipping %s: %s\n", safe(f), strings.TrimPrefix(err.Error(), "statusfeed: "))
 			continue
 		}
 		if err != nil {
@@ -103,6 +105,7 @@ func show(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "No runs.")
 		return 0
 	}
+	// ReadFile ties each run id to its file name, so ids are unique here.
 	byID := map[string]bool{}
 	for _, r := range runs {
 		byID[r.Run.Run] = true
@@ -110,26 +113,51 @@ func show(args []string, stdout, stderr io.Writer) int {
 	children := map[string][]shown{}
 	var top []shown
 	for _, r := range runs {
-		if r.Run.Parent != "" && byID[r.Run.Parent] {
+		if r.Run.Parent != "" && r.Run.Parent != r.Run.Run && byID[r.Run.Parent] {
 			children[r.Run.Parent] = append(children[r.Run.Parent], r)
 		} else {
 			top = append(top, r)
 		}
 	}
+	// A visited set stops parent loops; runs only a loop reaches are shown
+	// at the top afterwards.
+	seen := map[string]bool{}
 	var walk func(r shown, depth int)
 	walk = func(r shown, depth int) {
+		if seen[r.Run.Run] {
+			return
+		}
+		seen[r.Run.Run] = true
 		render(stdout, r, strings.Repeat("    ", depth))
 		for _, c := range children[r.Run.Run] {
 			walk(c, depth+1)
 		}
 	}
-	for i, r := range top {
-		if i > 0 {
-			fmt.Fprintln(stdout)
+	first := true
+	for _, group := range [][]shown{top, runs} {
+		for _, r := range group {
+			if seen[r.Run.Run] {
+				continue
+			}
+			if !first {
+				fmt.Fprintln(stdout)
+			}
+			first = false
+			walk(r, 0)
 		}
-		walk(r, 0)
 	}
 	return 0
+}
+
+// safe quotes a file name that holds control characters, since names in a
+// feed directory are chosen by whoever writes there.
+func safe(name string) string {
+	for _, r := range name {
+		if r < 0x20 || (r >= 0x7f && r <= 0x9f) || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+			return strconv.Quote(name)
+		}
+	}
+	return name
 }
 
 func render(w io.Writer, r shown, pad string) {
@@ -200,18 +228,18 @@ func validate(args []string, stdout, stderr io.Writer) int {
 	}
 	bad := false
 	for _, f := range args {
-		feed, err := statusfeed.ReadFile(f)
+		feed, err := readLines(f)
 		if err != nil {
-			fmt.Fprintf(stdout, "%s: %v\n", f, err)
+			fmt.Fprintf(stdout, "%s: %v\n", safe(f), err)
 			bad = true
 			continue
 		}
 		for _, p := range feed.Ignored {
-			fmt.Fprintf(stdout, "%s:%d: %s\n", f, p.Line, p.Reason)
+			fmt.Fprintf(stdout, "%s:%d: %s\n", safe(f), p.Line, p.Reason)
 			bad = true
 		}
 		if feed.Partial {
-			fmt.Fprintf(stdout, "%s: the last line has no line feed\n", f)
+			fmt.Fprintf(stdout, "%s: the last line has no line feed\n", safe(f))
 			bad = true
 		}
 	}
@@ -219,6 +247,17 @@ func validate(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// readLines checks a file's lines without the host's file-name rule, so a
+// copy saved under another name can still be validated.
+func readLines(path string) (*statusfeed.Feed, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return statusfeed.Read(f)
 }
 
 // feedFiles is path itself, or the .jsonl files directly in it, oldest

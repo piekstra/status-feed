@@ -13,9 +13,11 @@ const (
 	EnvParent = "STATUS_FEED_PARENT"
 )
 
+var originVars = []string{"TRACEPARENT", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID"}
+
 // OriginVars are the environment variables a run line records under origin,
 // so a host can tie a run to an agent's session or tool call.
-var OriginVars = []string{"TRACEPARENT", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID"}
+func OriginVars() []string { return append([]string(nil), originVars...) }
 
 // State is a record's or a run's state, as OSC 7501 defines it.
 type State string

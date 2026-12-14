@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -37,14 +38,22 @@ type Feed struct {
 	Partial bool `json:"partial,omitempty"`
 }
 
-// ReadFile reads the feed at path without following a symbolic link.
+// ReadFile reads the feed at path: a regular file, opened without following
+// a symbolic link, whose run id is its name without ".jsonl".
 func ReadFile(path string) (*Feed, error) {
 	f, err := openNoFollow(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	return Read(f)
+	feed, err := Read(f)
+	if err != nil {
+		return nil, err
+	}
+	if name := strings.TrimSuffix(filepath.Base(path), ".jsonl"); feed.Run.Run != name {
+		return nil, fmt.Errorf("%w: run %q does not match the file name", ErrNotFeed, feed.Run.Run)
+	}
+	return feed, nil
 }
 
 // Read derives a feed's state from its lines. It returns ErrNotFeed (wrapped
@@ -97,6 +106,9 @@ func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
 	if len(line) > MaxLine {
 		return fmt.Sprintf("over %d bytes", MaxLine)
 	}
+	if key, dup := duplicateKey(line); dup {
+		return fmt.Sprintf("key %q appears twice", key)
+	}
 	var head struct {
 		Type *string `json:"type"`
 		T    *string `json:"t"`
@@ -104,7 +116,7 @@ func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
 	if err := strict(line, &head); err != nil {
 		return err.Error()
 	}
-	if head.Type == nil || head.T == nil {
+	if head.Type == nil || head.T == nil || *head.Type == "" || *head.T == "" {
 		return "no type or no t"
 	}
 	if _, err := time.Parse(time.RFC3339Nano, *head.T); err != nil {
@@ -175,15 +187,16 @@ func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
 		if err := checkNote(nt); err != nil {
 			return err.Error()
 		}
+		if nt.Line == 0 && present(line, "line") {
+			return "line is below 1"
+		}
 		f.Notes = append(f.Notes, nt)
 	case "end":
 		var e End
 		if err := strict(line, &e); err != nil {
 			return err.Error()
 		}
-		var fields map[string]json.RawMessage
-		json.Unmarshal(line, &fields)
-		if _, ok := fields["exit"]; !ok {
+		if !present(line, "exit") {
 			return "end has no exit"
 		}
 		if err := checkEnd(e); err != nil {
@@ -229,6 +242,62 @@ func (f *Feed) clear(id string, records map[string]Record) {
 		}
 	}
 	f.Actions = actions
+}
+
+// present reports whether line's object has key with a value other than
+// null: SPEC.md counts null, like an empty string, as absent.
+func present(line []byte, key string) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(line, &fields) != nil {
+		return false
+	}
+	v, ok := fields[key]
+	return ok && string(bytes.TrimSpace(v)) != "null"
+}
+
+// duplicateKey reports the first key that appears twice in one object
+// anywhere in data; SPEC.md has a reader ignore such a line rather than
+// pick one of the values.
+func duplicateKey(data []byte) (string, bool) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	var walk func() (string, bool, error)
+	walk = func() (string, bool, error) {
+		tok, err := dec.Token()
+		if err != nil {
+			return "", false, err
+		}
+		switch tok {
+		case json.Delim('{'):
+			seen := map[string]bool{}
+			for dec.More() {
+				k, err := dec.Token()
+				if err != nil {
+					return "", false, err
+				}
+				key, _ := k.(string)
+				if seen[key] {
+					return key, true, nil
+				}
+				seen[key] = true
+				if key, dup, err := walk(); dup || err != nil {
+					return key, dup, err
+				}
+			}
+			_, err = dec.Token()
+			return "", false, err
+		case json.Delim('['):
+			for dec.More() {
+				if key, dup, err := walk(); dup || err != nil {
+					return key, dup, err
+				}
+			}
+			_, err = dec.Token()
+			return "", false, err
+		}
+		return "", false, nil
+	}
+	key, dup, _ := walk()
+	return key, dup
 }
 
 // strict decodes line into v, refusing a value of the wrong JSON type.

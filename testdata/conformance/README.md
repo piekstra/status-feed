@@ -1,6 +1,6 @@
 # Conformance fixtures
 
-Each `<name>.jsonl` is a feed. `<name>.expected.json` is the state a reader derives from it under [SPEC.md](../../SPEC.md)'s "Reading a feed" rules, without liveness, which depends on processes.
+Each `<name>.jsonl` is a feed. Its name says what it tests, so it is exempt from the rule that a file is named after its run id: read the fixtures from their contents. `<name>.expected.json` is the state a reader derives from it under [SPEC.md](../../SPEC.md)'s "Reading a feed" rules, without liveness, which depends on processes.
 
 ## The expected state
 
@@ -20,10 +20,10 @@ Any other file expects:
 | `actions` | The latest action per `id`, in the order each `id` first had one |
 | `notes` | Notes in line order |
 | `end` | The `end` line, `type` left out, or `null` |
-| `ignored` | Every line ignored for breaking a rule: `{"line": <1-based>, "reason": "<why>"}`, in line order. Lines of unknown types are not listed |
+| `ignored` | Every line ignored for breaking a rule: `{"line": <1-based>, "reason": "<why>"}`, in line order. Lines of unknown types are not listed, except after an `end`, where every line is listed |
 | `partial` | `true` when the last line had no line feed and was left unread; absent otherwise |
 
-Optional keys a line did not carry are absent, as in the feed. `t` stays on every entry.
+Only keys SPEC.md defines appear: a key it does not define is dropped, from `run` and every entry. Optional keys a line did not carry, or carried as `null` or an empty string, are absent. `t` stays on every entry as written.
 
 ## What to compare
 

@@ -26,7 +26,13 @@ func TestConformance(t *testing.T) {
 	for _, path := range feeds {
 		name := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 		t.Run(name, func(t *testing.T) {
-			feed, err := ReadFile(path)
+			// Read, not ReadFile: fixture names describe the case, not the run.
+			file, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer file.Close()
+			feed, err := Read(file)
 			var got any = feed
 			if err != nil {
 				if !errors.Is(err, ErrNotFeed) {

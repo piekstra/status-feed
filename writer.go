@@ -53,6 +53,8 @@ type Run struct {
 	now   func() time.Time
 	ended bool
 	err   error
+	// restore puts STATUS_FEED_PARENT back as it was before ExportParent.
+	restore func()
 }
 
 // Start begins a run. It opens the run's file when STATUS_FEED_DIR names a
@@ -107,7 +109,7 @@ func Start(o Options) (*Run, error) {
 	if p := getenv(EnvParent); ValidRunID(p) {
 		info.Parent = p
 	}
-	for _, k := range OriginVars {
+	for _, k := range originVars {
 		if v := getenv(k); v != "" {
 			if info.Origin == nil {
 				info.Origin = map[string]string{}
@@ -119,7 +121,20 @@ func Start(o Options) (*Run, error) {
 	r.write("run", info)
 	r.mu.Unlock()
 	if r.f != nil && o.ExportParent {
-		os.Setenv(EnvParent, r.id)
+		prev, had := os.LookupEnv(EnvParent)
+		if os.Setenv(EnvParent, r.id) == nil {
+			id := r.id
+			r.restore = func() {
+				if os.Getenv(EnvParent) != id {
+					return // something else set it since
+				}
+				if had {
+					os.Setenv(EnvParent, prev)
+				} else {
+					os.Unsetenv(EnvParent)
+				}
+			}
+		}
 	}
 	return r, nil
 }
@@ -256,57 +271,81 @@ func (r *Run) End(e End) error {
 	}
 	r.ended = true
 	e.T = stamp(r.now())
-	r.write("end", e)
+	cutErr := r.write("end", e)
 	r.report(osc7501.Report{State: osc7501.State(e.State), Msg: e.Msg})
 	if r.f != nil {
 		r.f.Close()
 		r.f = nil
 	}
-	return nil
+	if r.restore != nil {
+		r.restore()
+	}
+	return cutErr
 }
 
-// write appends one line; the caller holds mu. A failed write ends the feed.
-func (r *Run) write(kind string, v any) {
+// write appends one line; the caller holds mu. A failed write ends the feed
+// quietly. A line that had to be shortened, or skipped, to fit MaxLine stays
+// out of the way too, but is recorded in Err and returned, so End can tell
+// its caller which outcome keys a host will not see.
+func (r *Run) write(kind string, v any) error {
 	if r.f == nil {
-		return
+		return nil
 	}
-	line, err := encode(kind, v)
-	if err != nil {
-		// One line that cannot fit is skipped; the feed stays open.
-		r.err = err
-		return
+	line, cutErr := encode(kind, v)
+	if cutErr != nil {
+		r.err = cutErr
+	}
+	if line == nil {
+		return cutErr
 	}
 	if _, err := r.f.Write(line); err != nil {
 		r.err = err
 		r.f.Close()
 		r.f = nil
 	}
+	return cutErr
 }
 
-// encode renders v as one line with its type, shrinking a note's detail or
-// an end's outcome when escaping pushes the line past MaxLine.
+// encode renders v as one line with its type. When escaping pushes the line
+// past MaxLine it halves a note's detail, or drops an end's outcome keys
+// from the last in sorted order, and says so in the error beside the line it
+// still returns. A line it cannot shorten comes back nil with an error.
 func encode(kind string, v any) ([]byte, error) {
+	var dropped []string
+	shortened := false
 	for {
 		line, err := marshalLine(kind, v)
-		if err != nil || len(line) <= MaxLine {
-			return line, err
+		if err != nil {
+			return nil, err
+		}
+		if len(line) <= MaxLine {
+			switch {
+			case len(dropped) > 0:
+				return line, fmt.Errorf("statusfeed: end line over %d bytes; dropped outcome keys %s", MaxLine, strings.Join(dropped, ", "))
+			case shortened:
+				return line, fmt.Errorf("statusfeed: note line over %d bytes; shortened its detail", MaxLine)
+			}
+			return line, nil
 		}
 		switch x := v.(type) {
 		case Note:
 			if x.Detail == "" {
-				return nil, errors.New("statusfeed: note too long")
+				return nil, fmt.Errorf("statusfeed: note line over %d bytes; skipped", MaxLine)
 			}
 			x.Detail = cut(x.Detail, len(x.Detail)/2)
+			shortened = true
 			v = x
 		case End:
 			if len(x.Outcome) == 0 {
-				return nil, errors.New("statusfeed: end too long")
+				return nil, fmt.Errorf("statusfeed: end line over %d bytes; skipped", MaxLine)
 			}
 			keys := make([]string, 0, len(x.Outcome))
 			for k := range x.Outcome {
 				keys = append(keys, k)
 			}
 			sort.Strings(keys)
+			last := keys[len(keys)-1]
+			dropped = append([]string{last}, dropped...)
 			o := make(map[string]any, len(keys)-1)
 			for _, k := range keys[:len(keys)-1] {
 				o[k] = x.Outcome[k]
@@ -314,7 +353,7 @@ func encode(kind string, v any) ([]byte, error) {
 			x.Outcome = o
 			v = x
 		default:
-			return nil, fmt.Errorf("statusfeed: %s line over %d bytes", kind, MaxLine)
+			return nil, fmt.Errorf("statusfeed: %s line over %d bytes; skipped", kind, MaxLine)
 		}
 	}
 }

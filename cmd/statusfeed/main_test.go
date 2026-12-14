@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	statusfeed "github.com/piekstra/status-feed"
 )
@@ -65,5 +66,30 @@ func TestValidateListsIgnoredLines(t *testing.T) {
 	out.Reset()
 	if code := run([]string{"validate", "../../testdata/conformance/basic.jsonl"}, &out, &out); code != 0 || out.Len() != 0 {
 		t.Errorf("a valid feed: exit %d, output %q", code, out.String())
+	}
+}
+
+func TestShowSurvivesParentLoops(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []struct{ run, parent string }{{"a", "b"}, {"b", "a"}, {"c", "c"}} {
+		line := `{"type":"run","t":"2026-12-14T15:00:00.000Z","feed":"1.0","run":"` + f.run + `","app":"x","pid":1,"parent":"` + f.parent + `"}` + "\n" +
+			`{"type":"end","t":"2026-12-14T15:01:00.000Z","exit":0,"state":"done","msg":"ok"}` + "\n"
+		os.WriteFile(filepath.Join(dir, f.run+".jsonl"), []byte(line), 0o600)
+	}
+	done := make(chan string, 1)
+	go func() {
+		var out bytes.Buffer
+		run([]string{"show", dir}, &out, &out)
+		done <- out.String()
+	}()
+	select {
+	case out := <-done:
+		for _, id := range []string{"a |", "b |", "c |"} {
+			if strings.Count(out, id) != 1 {
+				t.Errorf("want %q once:\n%s", id, out)
+			}
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("show did not finish")
 	}
 }

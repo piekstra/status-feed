@@ -1,0 +1,70 @@
+{
+  "run": {
+    "feed": "1.0",
+    "run": "20261214T150203Z-shipit-48211-a1b2",
+    "app": "shipit",
+    "pid": 48211,
+    "t": "2026-12-14T15:02:03.120Z"
+  },
+  "records": [
+    {
+      "state": "working",
+      "msg": "a null id is the root too",
+      "t": "2026-12-14T15:04:02.000Z"
+    },
+    {
+      "id": "a",
+      "state": "working",
+      "msg": "any RFC 3339 time is read",
+      "t": "2026-12-14T10:04:03-05:00"
+    }
+  ],
+  "links": [
+    {
+      "id": "a",
+      "label": "Logs",
+      "url": "https://example.com/logs/2",
+      "t": "2026-12-14T15:04:05.000Z"
+    }
+  ],
+  "actions": [],
+  "notes": [
+    {
+      "level": "info",
+      "msg": "line null",
+      "t": "2026-12-14T15:04:07.000Z"
+    }
+  ],
+  "end": {
+    "exit": 0,
+    "state": "done",
+    "msg": "ok",
+    "t": "2026-12-14T15:04:12.000Z"
+  },
+  "ignored": [
+    {
+      "line": 7,
+      "reason": "line is below 1"
+    },
+    {
+      "line": 9,
+      "reason": "key \"state\" appears twice"
+    },
+    {
+      "line": 10,
+      "reason": "no type or no t"
+    },
+    {
+      "line": 11,
+      "reason": "end has no exit"
+    },
+    {
+      "line": 12,
+      "reason": "key \"verdict\" appears twice"
+    },
+    {
+      "line": 14,
+      "reason": "a line after the end"
+    }
+  ]
+}
