@@ -63,11 +63,11 @@ pub enum ReadError {
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ReadError::NotFeed(why) => write!(f, "not a status feed: {why}"),
-            ReadError::Refused(why) => write!(f, "refused to open: {why}"),
+            ReadError::NotFeed(why) => write!(f, "statusfeed: not a status feed: {why}"),
+            ReadError::Refused(why) => write!(f, "statusfeed: refused to open: {why}"),
             // The I/O error is the source, so a report that walks the
             // chain does not print it twice.
-            ReadError::Io(_) => f.write_str("reading the feed failed"),
+            ReadError::Io(_) => f.write_str("statusfeed: reading the feed failed"),
         }
     }
 }
@@ -656,7 +656,7 @@ mod tests {
     #[test]
     fn a_read_error_leaves_its_cause_to_source() {
         let e = ReadError::Io(io::Error::new(io::ErrorKind::PermissionDenied, "x"));
-        assert_eq!(e.to_string(), "reading the feed failed");
+        assert_eq!(e.to_string(), "statusfeed: reading the feed failed");
         let cause = std::error::Error::source(&e).map(|c| c.to_string());
         assert_eq!(cause.as_deref(), Some("x"));
     }
