@@ -425,15 +425,21 @@ func (f *Feed) Condition(h Here) Condition {
 	if f.End != nil {
 		return Ended
 	}
+	now := h.now()
 	if !h.sameHost(f.Run) {
 		// A last line dated well ahead of now cannot be trusted to bound the
 		// run, so it cannot keep the run unknown either.
-		if f.last.After(h.Now.Add(futureSlack)) || h.Now.Sub(f.last) > WaitingLimit {
+		if f.last.After(now.Add(futureSlack)) || now.Sub(f.last) > WaitingLimit {
 			return Lost
 		}
 		return Unknown
 	}
 	since, _ := time.Parse(time.RFC3339Nano, f.Run.T)
+	// A run line dated well ahead of now would let any older process with
+	// its pid pass the start-time check, so it cannot be running.
+	if since.After(now.Add(futureSlack)) {
+		return Lost
+	}
 	alive := h.Alive
 	if alive == nil {
 		alive = Alive
@@ -468,7 +474,7 @@ func (f *Feed) Live(c Condition, h Here) []Record {
 // WaitingLimit after the end, whatever expires says. An end dated more than
 // an hour ahead of now keeps no wait live.
 func (f *Feed) Waiting(h Here) bool {
-	now := h.Now
+	now := h.now()
 	if f.End == nil || f.End.State != Blocked {
 		return false
 	}

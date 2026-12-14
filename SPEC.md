@@ -182,7 +182,7 @@ A host:
 A run is in one of four conditions:
 
 1. **Ended**, when it has an `end` line. Its state is the `end` line's.
-2. **Running**, when it has no `end` line and a process with its `pid` is alive and started no later than the `run` line's `t`. The root record, when there is one, says what it is doing.
+2. **Running**, when it has no `end` line and a process with its `pid` is alive and started no later than the `run` line's `t`, and that `t` is not more than an hour ahead of the host's clock (a later one would let any older process with the pid pass). The root record, when there is one, says what it is doing.
 3. **Unknown**, when it has no `end` line and its `boot` or `pidns` is not the host's own (it runs in a container, a virtual machine or WSL), or the host cannot read its own: its `pid` names another process here. A host shows it as running, marked as not verifiable, until 24 hours after its last line that the reader kept, when it reads as lost; a last line dated more than an hour ahead of the host's clock makes it lost at once, since such times cannot bound it: nothing here can tell such a run is still going, and a reboot gives every earlier run a boot session that is not the host's.
 4. **Lost**, otherwise: it stopped without reporting (killed, crashed). A host says so and MUST NOT show its `working` or `blocked` records as live.
 

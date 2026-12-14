@@ -30,7 +30,8 @@ func TestShowARunningRunWithABlockedRecord(t *testing.T) {
 	t.Cleanup(func() { r.End(statusfeed.End{State: statusfeed.Done, Msg: "ok"}) })
 
 	var out, errOut bytes.Buffer
-	if code := run([]string{"show"}, &out, &errOut, statusfeed.Alive, testNow); code != 0 {
+	// The run was written just now, so it is judged now, not at testNow.
+	if code := run([]string{"show"}, &out, &errOut, statusfeed.Alive, time.Now()); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	want := r.ID() + " | shipit | running | release api\n" +

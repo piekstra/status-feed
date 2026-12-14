@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -712,29 +713,74 @@ func TestAtTheCountsKnownItemsStillUpdateAndAClearFreesRoom(t *testing.T) {
 	r.End(End{State: Done, Msg: "ok"})
 }
 
+// fakeTimer stands in for time.AfterFunc: it records each arming and stop,
+// and fires only when the test says so.
+type fakeTimer struct {
+	delays []time.Duration
+	fires  []func()
+	stops  int
+}
+
+func (f *fakeTimer) after(d time.Duration, fn func()) func() bool {
+	f.delays, f.fires = append(f.delays, d), append(f.fires, fn)
+	return func() bool { f.stops++; return true }
+}
+
 func TestAHeldReportIsWrittenWithoutAnotherCall(t *testing.T) {
 	dir := t.TempDir()
 	at := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
-	var fire func()
-	var delay time.Duration
-	r, _ := Start(Options{
-		App: "shipit", Getenv: env(map[string]string{EnvDir: dir}),
-		Now:       func() time.Time { return at },
-		AfterFunc: func(d time.Duration, f func()) func() bool { delay, fire = d, f; return func() bool { return true } },
-	})
-	r.Status(Record{ID: "api", State: Working, Msg: "Dispatching"})
+	timer := &fakeTimer{}
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir}), Now: func() time.Time { return at }, AfterFunc: timer.after})
+	lines := func() int { b, _ := os.ReadFile(one(t, dir)); return strings.Count(string(b), "\n") }
+
+	r.Status(Record{ID: "a", State: Working, Msg: "a1"}) // a due again at +1s
+	at = at.Add(500 * time.Millisecond)
+	r.Status(Record{ID: "b", State: Working, Msg: "b1"}) // b due again at +1.5s
 	at = at.Add(300 * time.Millisecond)
-	r.Status(Record{ID: "api", State: Working, Msg: "Waiting for the workflow"}) // held
-	if fire == nil || delay > ProgressEvery || delay <= 0 {
-		t.Fatalf("a held report arms the flush within a second: delay %v", delay)
+	r.Status(Record{ID: "a", State: Working, Msg: "a2"}) // held
+	at = at.Add(100 * time.Millisecond)
+	r.Status(Record{ID: "b", State: Working, Msg: "b2"}) // held, same timer
+	if len(timer.fires) != 1 || timer.delays[0] <= 0 || timer.delays[0] > ProgressEvery {
+		t.Fatalf("two held reports arm one timer within a second: %v", timer.delays)
 	}
-	at = at.Add(delay)
-	fire() // the timer, with no other call on the run
+
+	// Fired before the run's clock says anything is due: it rearms, positive.
+	timer.fires[0]()
+	if len(timer.fires) != 2 || timer.delays[1] <= 0 {
+		t.Fatalf("an early fire rearms with a positive delay: %v", timer.delays)
+	}
+	// At +1.1s a is due and b is not: a is written, and the timer rearms
+	// for b.
+	at = at.Add(200 * time.Millisecond)
+	before := lines()
+	timer.fires[1]()
+	if lines() != before+1 || len(timer.fires) != 3 {
+		t.Fatalf("a due report is written and the timer rearms for the rest: %d lines added, %d arms", lines()-before, len(timer.fires))
+	}
+	// b is due: written, and with nothing held the timer does not arm again.
+	at = at.Add(time.Second)
+	timer.fires[2]()
+	if len(timer.fires) != 3 {
+		t.Errorf("with nothing held the timer arms again")
+	}
 	feed, _ := ReadFile(one(t, dir))
-	if len(feed.Records) != 1 || feed.Records[0].Msg != "Waiting for the workflow" {
-		t.Errorf("the held report reached the file on its own: %+v", feed.Records)
+	if len(feed.Records) != 2 || feed.Records[0].Msg != "a2" || feed.Records[1].Msg != "b2" {
+		t.Errorf("the held reports reached the file on their own: %+v", feed.Records)
 	}
+
+	// Held again, then the end: End stops the timer, and a late fire does
+	// nothing.
+	at = at.Add(100 * time.Millisecond)
+	r.Status(Record{ID: "b", State: Working, Msg: "b3"}) // within a second of b2
 	r.End(End{State: Done, Msg: "ok"})
+	if timer.stops != 1 {
+		t.Errorf("End stops the running timer: %d stops", timer.stops)
+	}
+	after := lines()
+	timer.fires[len(timer.fires)-1]()
+	if lines() != after {
+		t.Error("a timer that fires after the end writes nothing")
+	}
 }
 
 func TestFutureDatedLinesCannotKeepARunLive(t *testing.T) {
@@ -765,5 +811,41 @@ func TestFutureDatedLinesCannotKeepARunLive(t *testing.T) {
 		`{"type":"end","t":"2099-01-01T00:00:00Z","exit":0,"state":"blocked","kind":"permission","msg":"waits"}`)
 	if end.Waiting(Here{Now: at}) || len(end.LiveActions(Ended, Here{Now: at})) != 0 {
 		t.Error("an end dated far ahead keeps no wait live")
+	}
+}
+
+func TestAHereWithNoCheckUsesAlive(t *testing.T) {
+	at := time.Now()
+	run := func(pid int, ts time.Time) *Feed {
+		boot, pidns := hostIdentity()
+		line := fmt.Sprintf(`{"type":"run","t":%q,"feed":"1.0","run":"r1","app":"x","pid":%d,"boot":%q,"pidns":%q}`+"\n", stamp(ts), pid, boot, pidns)
+		feed, err := Read(strings.NewReader(line))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return feed
+	}
+	here := ThisHost(at)
+	here.Alive = nil
+	switch runtime.GOOS {
+	case "darwin", "linux", "windows":
+	default:
+		t.Skip("no start-time reader on " + runtime.GOOS)
+	}
+	if c := run(os.Getpid(), at).Condition(here); c != Running {
+		t.Errorf("this process with no Alive set reads %s, want running", c)
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if c := run(cmd.Process.Pid, at).Condition(here); c != Lost {
+		t.Errorf("an ended process reads %s, want lost", c)
+	}
+	if c := run(os.Getpid(), at.Add(2*futureSlack)).Condition(here); c != Lost {
+		t.Errorf("a run line dated ahead of now reads %s, want lost even for a live pid", c)
+	}
+	if c := run(os.Getpid(), at).Condition(Here{Boot: here.Boot, PIDNS: here.PIDNS}); c != Running {
+		t.Errorf("a Here with no Now reads at the current time: %s", c)
 	}
 }

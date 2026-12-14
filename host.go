@@ -20,8 +20,17 @@ type Here struct {
 	// Alive reports whether a process with pid runs and started no later
 	// than since; nil means Alive, the package's own check.
 	Alive func(pid int, since time.Time) bool
-	// Now is the time every liveness rule is judged at.
+	// Now is the time every liveness rule is judged at; the zero time means
+	// time.Now() at each call.
 	Now time.Time
+}
+
+// now is h.Now, or the current time when h leaves it unset.
+func (h Here) now() time.Time {
+	if h.Now.IsZero() {
+		return time.Now()
+	}
+	return h.Now
 }
 
 // ThisHost is Here for the machine and process this runs in, at now.
