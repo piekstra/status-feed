@@ -4,7 +4,11 @@
 // the run's end. SPEC.md in this module is the format.
 package statusfeed
 
-import "github.com/piekstra/status-feed/osc7501"
+import (
+	"time"
+
+	"github.com/piekstra/status-feed/osc7501"
+)
 
 // Version is the feed format version this package writes and reads.
 const Version = "1.0"
@@ -67,6 +71,22 @@ const (
 	MaxScalar  = 256 // a string outcome value
 )
 
+// MaxIdentity is the longest boot or pid-namespace identity.
+const MaxIdentity = 64
+
+// What a writer keeps its file to, so its end line always fits under what a
+// reader reads: past WriterBudget it writes only changes of state, actions
+// and the end, and it keeps the last MaxLine bytes for the end line. It writes
+// a record's progress-only changes at most once a ProgressEvery.
+const (
+	WriterBudget  = MaxFileBytes - 1<<20
+	ProgressEvery = time.Second
+)
+
+// WaitingLimit is how long after a blocked end the reference reader keeps
+// its wait live when the end names no expiry.
+const WaitingLimit = 24 * time.Hour
+
 // What the reference reader keeps of one file, so a feed that grows without
 // end cannot exhaust a host's memory. Past any of them it stops reading or
 // keeping more, and marks the feed Truncated.
@@ -81,15 +101,20 @@ const (
 
 // RunInfo is a feed's first line.
 type RunInfo struct {
-	Feed    string            `json:"feed"`
-	Run     string            `json:"run"`
-	App     string            `json:"app"`
-	Version string            `json:"version,omitempty"`
-	Title   string            `json:"title,omitempty"`
-	PID     int               `json:"pid"`
-	Parent  string            `json:"parent,omitempty"`
-	Origin  map[string]string `json:"origin,omitempty"`
-	T       string            `json:"t"`
+	Feed    string `json:"feed"`
+	Run     string `json:"run"`
+	App     string `json:"app"`
+	Version string `json:"version,omitempty"`
+	Title   string `json:"title,omitempty"`
+	PID     int    `json:"pid"`
+	// Boot and PIDNS identify where PID means something: the writer's boot
+	// session and, on Linux, its pid namespace. A host whose own differ
+	// cannot check the pid.
+	Boot   string            `json:"boot,omitempty"`
+	PIDNS  string            `json:"pidns,omitempty"`
+	Parent string            `json:"parent,omitempty"`
+	Origin map[string]string `json:"origin,omitempty"`
+	T      string            `json:"t"`
 }
 
 // Record is one OSC 7501 record. An empty ID is the root record.
@@ -142,7 +167,11 @@ type End struct {
 	State State `json:"state"`
 	// Kind goes with an end state of Blocked: what the work the program left
 	// running waits on.
-	Kind    Kind           `json:"kind,omitempty"`
+	Kind Kind `json:"kind,omitempty"`
+	// Expires goes with an end state of Blocked: when, as an RFC 3339 time,
+	// a host stops showing the wait as live. Absent, a host decides; the
+	// reference reader allows WaitingLimit after the end.
+	Expires string         `json:"expires,omitempty"`
 	Msg     string         `json:"msg"`
 	Outcome map[string]any `json:"outcome,omitempty"`
 	T       string         `json:"t,omitempty"`

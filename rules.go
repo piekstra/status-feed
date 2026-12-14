@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -115,6 +116,8 @@ func checkRun(r RunInfo) error {
 		return errors.New("pid is missing")
 	case r.Parent != "" && !ValidRunID(r.Parent):
 		return fmt.Errorf("parent %q is not a run id", r.Parent)
+	case !textOK(r.Boot, MaxIdentity, false) || !textOK(r.PIDNS, MaxIdentity, false):
+		return errors.New("boot or pidns is over its limit or holds control characters")
 	case !textOK(r.Title, MaxTitle, false) || !textOK(r.Version, MaxVersion, false):
 		return errors.New("title or version is over its limit or holds control characters")
 	}
@@ -144,15 +147,8 @@ func checkRecord(r Record) error {
 	default:
 		return fmt.Errorf("unknown state %q", r.State)
 	}
-	if r.Kind != "" {
-		if r.State != Blocked {
-			return fmt.Errorf("kind goes with blocked, not %s", r.State)
-		}
-		switch r.Kind {
-		case Permission, Question, Auth:
-		default:
-			return fmt.Errorf("unknown kind %q", r.Kind)
-		}
+	if err := checkKind(r.State, r.Kind); err != nil {
+		return err
 	}
 	active := r.State == Working || r.State == Blocked
 	if r.Progress != nil {
@@ -233,20 +229,37 @@ func checkEnd(e End) error {
 	if err := checkEndState(e.State); err != nil {
 		return err
 	}
-	if e.Kind != "" {
+	if err := checkKind(e.State, e.Kind); err != nil {
+		return err
+	}
+	if e.Expires != "" {
 		if e.State != Blocked {
-			return fmt.Errorf("kind goes with blocked, not %s", e.State)
+			return fmt.Errorf("expires goes with blocked, not %s", e.State)
 		}
-		switch e.Kind {
-		case Permission, Question, Auth:
-		default:
-			return fmt.Errorf("unknown kind %q", e.Kind)
+		if _, err := time.Parse(time.RFC3339Nano, e.Expires); err != nil {
+			return fmt.Errorf("expires %q is not an RFC 3339 time", e.Expires)
 		}
 	}
 	if e.Msg == "" || !textOK(e.Msg, MaxMsg, false) {
 		return errors.New("msg is missing, over its limit or holds control characters")
 	}
 	return checkOutcome(e.Outcome)
+}
+
+// checkKind applies the rule records and ends share: a kind goes with
+// blocked only, and is one the format defines.
+func checkKind(s State, k Kind) error {
+	if k == "" {
+		return nil
+	}
+	if s != Blocked {
+		return fmt.Errorf("kind goes with blocked, not %s", s)
+	}
+	switch k {
+	case Permission, Question, Auth:
+		return nil
+	}
+	return fmt.Errorf("unknown kind %q", k)
 }
 
 func checkEndState(s State) error {

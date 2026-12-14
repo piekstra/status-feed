@@ -57,6 +57,11 @@ type Run struct {
 	err   error
 	// restore puts STATUS_FEED_PARENT back as it was before ExportParent.
 	restore func()
+	// written is the file's size; last is each record's last written report
+	// and when, for the budgets in SPEC.md.
+	written int64
+	last    map[string]Record
+	lastAt  map[string]time.Time
 }
 
 // Start begins a run. It opens the run's file when STATUS_FEED_DIR names a
@@ -74,7 +79,7 @@ func Start(o Options) (*Run, error) {
 	if now == nil {
 		now = time.Now
 	}
-	r := &Run{app: o.App, term: o.Terminal, now: now}
+	r := &Run{app: o.App, term: o.Terminal, now: now, last: map[string]Record{}, lastAt: map[string]time.Time{}}
 	dir := getenv(EnvDir)
 	if dir == "" || !filepath.IsAbs(dir) {
 		return r, nil
@@ -108,6 +113,7 @@ func Start(o Options) (*Run, error) {
 		PID:     os.Getpid(),
 		T:       stamp(start),
 	}
+	info.Boot, info.PIDNS = hostIdentity()
 	if p := getenv(EnvParent); ValidRunID(p) {
 		info.Parent = p
 	}
@@ -198,8 +204,13 @@ func (r *Run) Status(rec Record) error {
 	if r.ended {
 		return nil
 	}
-	rec.T = stamp(r.now())
+	at := r.now()
+	if r.skipStatus(rec, at) {
+		return nil
+	}
+	rec.T = stamp(at)
 	err := r.write("status", rec)
+	r.last[rec.ID], r.lastAt[rec.ID] = rec, at
 	if rec.ID == "" && rec.State != Clear {
 		progress := rec.Progress
 		if progress == nil && rec.Done != nil {
@@ -258,11 +269,14 @@ func (r *Run) Note(n Note) error {
 	return r.write("note", n)
 }
 
-// End writes the run's last line and closes its file. An error from
-// checking e means nothing was written and the run is still open; a
-// *TruncatedError means the run ended with some outcome keys left out. Call it just before
+// End writes the run's last line and closes its file. Call it just before
 // the program exits: State Done when it did what it was asked, Error when it
-// failed, Idle when it was interrupted. Later calls do nothing.
+// failed, Idle when it was interrupted, and Blocked with a Kind when it exits
+// while the work it started waits on a person (an approval), so a host keeps
+// showing that record's action until Expires, or a time the host chooses. An
+// error from checking e means nothing was written and the run is still open;
+// a *TruncatedError means the run ended with some outcome keys left out.
+// Later calls do nothing.
 func (r *Run) End(e End) error {
 	e.Msg = clean(e.Msg, MaxMsg)
 	if err := checkEnd(e); err != nil {
@@ -286,6 +300,24 @@ func (r *Run) End(e End) error {
 	}
 	return cutErr
 }
+
+// skipStatus reports whether rec only moves a record's progress, and so waits
+// for ProgressEvery since that record's last report, or goes unwritten once
+// the file is past WriterBudget. The caller holds mu.
+func (r *Run) skipStatus(rec Record, at time.Time) bool {
+	prev, ok := r.last[rec.ID]
+	if !ok || rec.State == Clear {
+		return false
+	}
+	same := prev.State == rec.State && prev.Kind == rec.Kind && prev.Title == rec.Title && prev.Msg == rec.Msg && prev.Unit == rec.Unit &&
+		eqInt(prev.Total, rec.Total)
+	if !same {
+		return false
+	}
+	return r.written > WriterBudget || at.Sub(r.lastAt[rec.ID]) < ProgressEvery
+}
+
+func eqInt(a, b *int) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
 
 // TruncatedError says a line did not fit MaxLine once JSON escaping was
 // applied. Unless Skipped, it was written shorter: a note's detail was cut,
@@ -323,6 +355,12 @@ func (r *Run) write(kind string, v any) error {
 	if line == nil {
 		return cutErr
 	}
+	// Past the budget only what a host needs to show the run's state goes
+	// in, and the last MaxLine bytes stay free for the end line.
+	if kind != "end" && (r.written+int64(len(line)) > MaxFileBytes-MaxLine || (r.written > WriterBudget && (kind == "note" || kind == "link"))) {
+		return cutErr
+	}
+	r.written += int64(len(line))
 	if _, err := r.f.Write(line); err != nil {
 		r.err = err
 		r.f.Close()

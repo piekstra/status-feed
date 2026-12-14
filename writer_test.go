@@ -246,8 +246,8 @@ func TestConcurrentWritersKeepWholeLines(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for range 50 {
-				r.Status(Record{ID: "w" + string(rune('a'+i)), State: Working, Msg: strings.Repeat("x", 500)})
+			for j := range 50 {
+				r.Status(Record{ID: "w" + string(rune('a'+i)), State: Working, Msg: fmt.Sprint(j, strings.Repeat("x", 500))})
 			}
 		}()
 	}
@@ -415,13 +415,160 @@ func TestReaderCapsWhatItKeeps(t *testing.T) {
 }
 
 func TestAliveChecksTheStartTime(t *testing.T) {
+	switch runtime.GOOS {
+	case "darwin", "linux", "windows":
+	default:
+		t.Skip("no start-time reader on " + runtime.GOOS)
+	}
 	if !Alive(os.Getpid(), time.Now()) {
-		t.Skip("this platform cannot read process start times")
+		t.Fatal("this process reads as not alive")
 	}
 	if Alive(os.Getpid(), time.Now().Add(-24*time.Hour)) {
 		t.Error("a process started after the run line is another process")
 	}
 	if Alive(0, time.Now()) || Alive(-1, time.Now()) {
 		t.Error("no pid is alive")
+	}
+}
+
+func TestProgressOnlyReportsAreThrottled(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir}), Now: func() time.Time { return at }})
+	for i := range 10 {
+		p := i * 10
+		r.Status(Record{ID: "api", State: Working, Progress: &p, Msg: "Rolling out"})
+	}
+	at = at.Add(ProgressEvery)
+	p := 95
+	r.Status(Record{ID: "api", State: Working, Progress: &p, Msg: "Rolling out"})
+	r.Status(Record{ID: "api", State: Done, Msg: "Rolled out"}) // a change of state always goes in
+	r.End(End{State: Done, Msg: "ok"})
+	data, _ := os.ReadFile(one(t, dir))
+	if n := strings.Count(string(data), `"id":"api"`); n != 3 {
+		t.Errorf("%d api lines, want the first, the one a second later, and the change of state", n)
+	}
+}
+
+func TestPastTheBudgetOnlyStateAndTheEndGoIn(t *testing.T) {
+	dir := t.TempDir()
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir})})
+	r.mu.Lock()
+	r.written = WriterBudget + 1
+	r.mu.Unlock()
+	r.Note(Note{Level: LevelInfo, Msg: "dropped"})
+	r.Link(Link{Label: "dropped", URL: "https://example.com"})
+	r.Status(Record{ID: "a", State: Working, Msg: "kept"})
+	r.Action(Action{ID: "a", Label: "kept", Command: "approve"})
+	r.mu.Lock()
+	r.written = MaxFileBytes - MaxLine
+	r.mu.Unlock()
+	r.Status(Record{ID: "b", State: Working, Msg: "no room"})
+	r.End(End{State: Done, Msg: "the end always fits"})
+	feed, err := ReadFile(one(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(feed.Notes) != 0 || len(feed.Links) != 0 || len(feed.Records) != 1 || len(feed.Actions) != 1 || feed.End == nil {
+		t.Errorf("notes %d links %d records %d actions %d end %v", len(feed.Notes), len(feed.Links), len(feed.Records), len(feed.Actions), feed.End)
+	}
+}
+
+func TestABlockedEndKeepsItsWaitUntilItExpires(t *testing.T) {
+	dir := t.TempDir()
+	var term bytes.Buffer
+	r, _ := Start(Options{App: "shipit", Terminal: &term, Getenv: env(map[string]string{EnvDir: dir})})
+	bad := []End{
+		{State: Done, Kind: Permission, Msg: "kind without blocked"},
+		{State: Blocked, Kind: "later", Msg: "unknown kind"},
+		{State: Done, Expires: "2036-01-01T00:00:00Z", Msg: "expires without blocked"},
+		{State: Blocked, Expires: "tomorrow", Msg: "bad expires"},
+	}
+	for _, e := range bad {
+		if err := r.End(e); err == nil {
+			t.Errorf("%s: want an error", e.Msg)
+		}
+	}
+	r.Status(Record{ID: "gate", State: Blocked, Kind: Permission, Msg: "Waits"})
+	r.Action(Action{ID: "gate", Label: "Approve", Command: "shipit approve 1"})
+	if err := r.End(End{State: Blocked, Kind: Permission, Expires: "2036-01-01T00:00:00Z", Msg: "Waits on approval"}); err != nil {
+		t.Fatalf("the run stayed open after the refusals: %v", err)
+	}
+	if !strings.Contains(term.String(), "state=blocked:kind=permission:app=shipit") {
+		t.Errorf("terminal %q", term.String())
+	}
+	feed, _ := ReadFile(one(t, dir))
+	if feed.End == nil || feed.End.Kind != Permission || !feed.Waiting() || len(feed.LiveActions(Ended)) != 1 || len(feed.Live(Ended)) != 1 {
+		t.Fatalf("end %+v waiting %v", feed.End, feed.Waiting())
+	}
+	defer func() { now = time.Now }()
+	now = func() time.Time { return time.Date(2036, 1, 2, 0, 0, 0, 0, time.UTC) }
+	if feed.Waiting() || len(feed.LiveActions(Ended)) != 0 {
+		t.Error("an expired wait is not live")
+	}
+	feed.End.Expires = ""
+	ended, _ := time.Parse(time.RFC3339Nano, feed.End.T)
+	now = func() time.Time { return ended.Add(WaitingLimit - time.Minute) }
+	if !feed.Waiting() {
+		t.Error("with no expiry a wait is live until WaitingLimit after its end")
+	}
+	now = func() time.Time { return ended.Add(WaitingLimit + time.Minute) }
+	if feed.Waiting() {
+		t.Error("with no expiry a wait ends WaitingLimit after its end")
+	}
+}
+
+func TestARunFromAnotherHostIsUnknown(t *testing.T) {
+	line := `{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"r1","app":"x","pid":1,"boot":"another-machine"}` + "\n" +
+		`{"type":"status","t":"2026-12-14T15:02:04Z","id":"g","state":"blocked","kind":"permission"}` + "\n" +
+		`{"type":"action","t":"2026-12-14T15:02:05Z","id":"g","label":"Approve","command":"approve"}` + "\n"
+	feed, err := Read(strings.NewReader(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := feed.Condition(func(int, time.Time) bool { t.Error("a pid from another host is not looked up"); return true })
+	if c != Unknown || len(feed.Live(c)) != 1 || len(feed.LiveActions(c)) != 1 {
+		t.Errorf("condition %s, live %d, actions %d", c, len(feed.Live(c)), len(feed.LiveActions(c)))
+	}
+	r, _ := Start(Options{App: "x", Getenv: env(map[string]string{EnvDir: t.TempDir()})})
+	boot, pidns := hostIdentity()
+	if (runtime.GOOS == "darwin" || runtime.GOOS == "linux") && boot == "" {
+		t.Error("this host names no boot session")
+	}
+	if runtime.GOOS == "linux" && pidns == "" {
+		t.Error("this host names no pid namespace")
+	}
+	r.End(End{State: Done, Msg: "ok"})
+}
+
+func TestReaderCapsLinksActionsAndNotes(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"r1","app":"x","pid":1}` + "\n")
+	for i := range MaxLinks + 1 {
+		fmt.Fprintf(&b, `{"type":"link","t":"2026-12-14T15:02:04Z","label":"l%d","url":"https://example.com/%d"}`+"\n", i, i)
+	}
+	for i := range MaxActions + 1 {
+		fmt.Fprintf(&b, `{"type":"action","t":"2026-12-14T15:02:04Z","id":"a%d","label":"x","command":"c%d"}`+"\n", i, i)
+	}
+	b.WriteString(`{"type":"action","t":"2026-12-14T15:02:05Z","id":"a0","label":"x","command":"replaced"}` + "\n")
+	for i := range MaxNotes + 1 {
+		fmt.Fprintf(&b, `{"type":"note","t":"2026-12-14T15:02:04Z","level":"info","msg":"n%d"}`+"\n", i)
+	}
+	feed, err := Read(strings.NewReader(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !feed.Truncated || len(feed.Links) != MaxLinks || len(feed.Actions) != MaxActions || len(feed.Notes) != MaxNotes {
+		t.Errorf("links %d actions %d notes %d", len(feed.Links), len(feed.Actions), len(feed.Notes))
+	}
+	if feed.Actions[0].Command != "replaced" {
+		t.Errorf("a known action still updates at the cap: %q", feed.Actions[0].Command)
+	}
+	head := `{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"r1","app":"x","pid":1}` + "\n"
+	pad := strings.Repeat(strings.Repeat("x", MaxLine-1)+"\n", MaxFileBytes/MaxLine+1)
+	tail := `{"type":"end","t":"2026-12-14T15:02:06Z","exit":0,"state":"done","msg":"past the cap"}` + "\n"
+	feed, err = Read(strings.NewReader(head + pad + tail))
+	if err != nil || !feed.Truncated || feed.End != nil {
+		t.Errorf("an end past MaxFileBytes is not read: %v, end %v", err, feed.End)
 	}
 }

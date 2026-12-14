@@ -36,6 +36,7 @@ A program that finds no feed carries on unchanged: it MUST NOT print anything ab
 - Only the process that created the file writes to it. A writer never truncates, renames or deletes a feed file.
 - Each line is one UTF-8 JSON object followed by one line feed (`\n`), written with a single `write` call. JSON encoding keeps line feeds out of the object.
 - A line is at most 8192 bytes, line feed included.
+- A file stays under 16 MiB, so a reader that bounds what it reads still reaches the end line. A writer writes a record's progress-only change (the same state, kind, title, msg, unit and total, with only `progress` or `done` moved) at most once a second; past 15 MiB it writes only changes of state, actions and the end, leaving out notes, links and progress-only changes; and it keeps the last 8192 bytes for the end line.
 
 ## Lines
 
@@ -79,6 +80,8 @@ The first line of every feed.
 | `version` | no | The program's version, at most 64 bytes |
 | `title` | no | What this run does, for a person, at most 192 bytes |
 | `pid` | yes | The writer's process id |
+| `boot` | no | The writer's boot session (macOS `kern.bootsessionuuid`, Linux `/proc/sys/kernel/random/boot_id`), at most 64 bytes |
+| `pidns` | no | On Linux, the writer's pid namespace (the target of `/proc/self/ns/pid`), at most 64 bytes |
 | `parent` | no | The value of `STATUS_FEED_PARENT` when the run began; a run id |
 | `origin` | no | An object holding the values of these environment variables when set, keyed by name: `TRACEPARENT`, `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `CODEX_TOOL_CALL_ID`. Each value at most 256 bytes. Keys match `[A-Z][A-Z0-9_]{0,63}`, so a later minor version can add names. A host uses them to tie the run to an agent's session or tool call |
 
@@ -159,6 +162,7 @@ The last line of a run that ended normally.
 | `exit` | yes | The process's exit code |
 | `state` | yes | `done` when the run did what it was asked, `error` when it failed, `idle` when it was interrupted or canceled, `blocked` when it exits while the work it started waits on a person (a deploy waiting on an approval) |
 | `kind` | no | With `blocked` only: `permission`, `question` or `auth` |
+| `expires` | no | With `blocked` only: an RFC 3339 time after which the wait is no longer shown as live |
 | `msg` | yes | The outcome in one line, at most 2048 bytes |
 | `outcome` | no | At most 32 keys from `[a-z0-9_]{1,32}`, each a string of at most 256 bytes, a finite number or a boolean: stable facts a host or program can act on, such as a verdict or the id of what was made |
 
@@ -175,13 +179,14 @@ A host:
 - Ignores, as lines that break the rules, every line after an `end` line whatever its type, and every `run` line but the first.
 - Reduces the lines in order: `status` replaces or clears records, `link` and `action` add or replace, `note` appends, `end` ends.
 
-A run is in one of three conditions:
+A run is in one of four conditions:
 
 1. **Ended**, when it has an `end` line. Its state is the `end` line's.
 2. **Running**, when it has no `end` line and a process with its `pid` is alive and started no later than the `run` line's `t`. The root record, when there is one, says what it is doing.
-3. **Lost**, otherwise: it stopped without reporting (killed, crashed). A host says so and MUST NOT show its `working` or `blocked` records as live.
+3. **Unknown**, when it has no `end` line and its `boot` or `pidns` is not the host's own (it runs in a container, a virtual machine or WSL), or the host cannot read its own: its `pid` names another process here. A host shows it as running, marked as not verifiable.
+4. **Lost**, otherwise: it stopped without reporting (killed, crashed). A host says so and MUST NOT show its `working` or `blocked` records as live.
 
-Once a run is ended or lost, its `working` and `blocked` records are no longer live, as a terminal drops them when a program exits; its `done` and `error` records stay. A run that ended `blocked` is the exception: its `blocked` records and their actions stay live, since the program exited but what it started waits on a person. A host shows them as waiting with nothing watching, and MAY drop them when a later run with the same `app` reports the same record id, or when the user dismisses them.
+Once a run is ended or lost, its `working` and `blocked` records are no longer live, as a terminal drops them when a program exits; its `done` and `error` records stay. A run that ended `blocked` is the exception: its `blocked` records and their actions stay live, since the program exited but what it started waits on a person. A host shows them as waiting with nothing watching until the end's `expires`, or a time of its choosing when there is none (the reference reader allows 24 hours after the end), and MAY drop them sooner when a later run with the same `app` reports the same record id or the user dismisses them. Writers never change a finished file, so a host keeps dismissals itself.
 
 A host checks liveness with the process's start time as well as its pid, since a pid is reused once its process exits; when it cannot read the start time, it reads the run as lost. The Go package's `Alive` does this on macOS, Linux and Windows.
 

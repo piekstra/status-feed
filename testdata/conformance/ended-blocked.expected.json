@@ -44,6 +44,7 @@
     "exit": 0,
     "state": "blocked",
     "kind": "permission",
+    "expires": "2036-12-14T00:00:00Z",
     "msg": "Waits on environment protection; decide with shipit approve 11f72f",
     "outcome": {
       "verdict": "waiting_approval"

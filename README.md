@@ -41,7 +41,7 @@ run.End(statusfeed.End{Exit: 0, State: statusfeed.Done, Msg: "api serves 2.4.1 i
 
 ## Reading feeds
 
-A host creates a directory (mode `0700`) per session or tab, sets `STATUS_FEED_DIR` in the environment of what it runs, and reads `*.jsonl` there as lines are appended. SPEC.md's "Reading a feed" section has the rules. In Go, `statusfeed.ReadFile` derives a run's state (bounded, with `Feed.Truncated` set when it stopped short), and `Feed.Condition(statusfeed.Alive)`, `Feed.Live` and `Feed.LiveActions` apply the liveness rules. `Alive` checks the process's start time as well as its pid, so a reused pid does not count, and reads a run it cannot verify as lost.
+A host creates a directory (mode `0700`) per session or tab, sets `STATUS_FEED_DIR` in the environment of what it runs, and reads `*.jsonl` there as lines are appended. SPEC.md's "Reading a feed" section has the rules. In Go, `statusfeed.ReadFile` derives a run's state (bounded, with `Feed.Truncated` set when it stopped short), and `Feed.Condition(statusfeed.Alive)`, `Feed.Live` and `Feed.LiveActions` apply the liveness rules. `Alive` checks the process's start time as well as its pid, so a reused pid does not count, and reads a run it cannot verify as lost; a run written in another boot session or pid namespace (a container, a VM, WSL) is `Unknown` rather than checked against the wrong process. `Feed.Waiting` says whether a run that ended blocked still waits on someone.
 
 A reader in another language tests itself against `testdata/conformance/`: each `<name>.jsonl` comes with the state a reader derives from it in `<name>.expected.json`. Its README says what to compare.
 

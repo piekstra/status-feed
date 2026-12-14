@@ -3,5 +3,5 @@
 {"type":"status","t":"2026-12-14T15:02:05.000Z","id":"api/gate","state":"blocked","kind":"permission","title":"Gate","msg":"Waits on environment protection"}
 {"type":"action","t":"2026-12-14T15:02:05.010Z","id":"api/gate","label":"Approve the production apply","command":"shipit approve 11f72f"}
 {"type":"status","t":"2026-12-14T15:02:06.000Z","id":"api/infra","state":"working","title":"Infra"}
-{"type":"end","t":"2026-12-14T15:02:07.000Z","exit":0,"state":"blocked","kind":"permission","msg":"Waits on environment protection; decide with shipit approve 11f72f","outcome":{"verdict":"waiting_approval"}}
+{"type":"end","t":"2026-12-14T15:02:07.000Z","exit":0,"state":"blocked","kind":"permission","msg":"Waits on environment protection; decide with shipit approve 11f72f","outcome":{"verdict":"waiting_approval"},"expires":"2036-12-14T00:00:00Z"}
 {"type":"end","t":"2026-12-14T15:02:08.000Z","exit":0,"state":"done","kind":"permission","msg":"a second end is after the end"}

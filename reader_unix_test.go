@@ -43,9 +43,9 @@ func TestReadFileRefusesASymlink(t *testing.T) {
 }
 
 func TestAliveRefusesAProcessThatHasEnded(t *testing.T) {
-	cmd := exec.Command("true")
+	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	if err := cmd.Run(); err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	if Alive(cmd.Process.Pid, time.Now()) {
 		t.Errorf("pid %d ended but reads alive", cmd.Process.Pid)
