@@ -1,0 +1,59 @@
+{
+  "run": {
+    "feed": "1.0",
+    "run": "20261214T150203Z-shipit-48211-a1b2",
+    "app": "shipit",
+    "title": "watch a release",
+    "pid": 48211,
+    "t": "2026-12-14T15:02:03.120Z"
+  },
+  "records": [
+    {
+      "id": "api/gate",
+      "state": "blocked",
+      "kind": "permission",
+      "title": "Gate",
+      "msg": "Waits on environment protection",
+      "t": "2026-12-14T15:02:05.000Z"
+    },
+    {
+      "id": "api/infra",
+      "state": "working",
+      "title": "Infra",
+      "t": "2026-12-14T15:02:06.000Z"
+    },
+    {
+      "id": "api/run",
+      "state": "done",
+      "title": "Run",
+      "msg": "Workflow run succeeded",
+      "t": "2026-12-14T15:02:04.000Z"
+    }
+  ],
+  "links": [],
+  "actions": [
+    {
+      "id": "api/gate",
+      "label": "Approve the production apply",
+      "command": "shipit approve 11f72f",
+      "t": "2026-12-14T15:02:05.010Z"
+    }
+  ],
+  "notes": [],
+  "end": {
+    "exit": 0,
+    "state": "blocked",
+    "kind": "permission",
+    "expires": "2036-12-14T00:00:00Z",
+    "msg": "Waits on environment protection; decide with shipit approve 11f72f",
+    "outcome": {
+      "verdict": "waiting_approval"
+    },
+    "t": "2026-12-14T15:02:07.000Z"
+  },
+  "ignored": [
+    {
+      "line": 7
+    }
+  ]
+}

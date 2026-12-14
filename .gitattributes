@@ -1,0 +1,3 @@
+* text=auto eol=lf
+# Feeds and their expected states are compared byte for byte.
+testdata/conformance/* -text

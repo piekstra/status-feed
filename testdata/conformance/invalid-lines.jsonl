@@ -1,0 +1,25 @@
+{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"20261214T150203Z-shipit-48211-a1b2","app":"shipit","version":"1.42.0","title":"release api 2.4.1 to production","pid":48211}
+not json
+{"type":"status","state":"working"}
+{"type":"status","t":"yesterday","state":"working"}
+{"type":"status","t":"2026-12-14T15:05:00.000Z","id":"a//b","state":"working"}
+{"type":"status","t":"2026-12-14T15:05:00.000Z","state":"working","kind":"permission"}
+{"type":"status","t":"2026-12-14T15:05:00.000Z","state":"working","progress":140}
+{"type":"status","t":"2026-12-14T15:05:00.000Z","state":"done","progress":50}
+{"type":"status","t":"2026-12-14T15:05:00.000Z","state":"working","done":6,"total":5}
+{"type":"status","t":"2026-12-14T15:05:00.000Z","state":"working","done":1}
+{"type":"status","t":"2026-12-14T15:05:00.000Z","state":"working","msg":"ring\u0007bell"}
+{"type":"status","t":"2026-12-14T15:05:00.000Z","id":"api","state":"clear","msg":"bye"}
+{"type":"status","t":"2026-12-14T15:05:00.000Z","state":"paused"}
+{"type":"link","t":"2026-12-14T15:05:00.000Z","label":"Files","url":"ftp://example.com/x"}
+{"type":"link","t":"2026-12-14T15:05:00.000Z","url":"https://example.com/x"}
+{"type":"action","t":"2026-12-14T15:05:00.000Z","label":"Approve"}
+{"type":"note","t":"2026-12-14T15:05:00.000Z","level":"debug","msg":"hello"}
+{"type":"progress","t":"2026-12-14T15:05:00.000Z","value":3}
+{"type":"status","t":"2026-12-14T15:05:00.000Z","state":"working","msg":"Unknown keys are ignored","color":"blue"}
+{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"20261214T150203Z-shipit-48211-a1b2","app":"shipit","version":"1.42.0","title":"release api 2.4.1 to production","pid":48211}
+{"type":"status","t":"2026-12-14T15:05:00.000Z","id":"api","state":"working","progress":"40"}
+{"type":"end","t":"2026-12-14T15:05:00.000Z","state":"done","msg":"no exit code"}
+{"type":"end","t":"2026-12-14T15:06:00.000Z","exit":1,"state":"error","msg":"api failed its error check","outcome":{"verdict":"investigate"}}
+{"type":"status","t":"2026-12-14T15:05:00.000Z","state":"working"}
+{"type":"note","t":"2026-12-14T15:05:00.000Z","level":"info","msg":"half writ

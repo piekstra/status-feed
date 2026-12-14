@@ -1,0 +1,3 @@
+{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"20261214T150203Z-shipit-48211-a1b2","app":"shipit","version":"1.42.0","title":"release api 2.4.1 to production","pid":48211}
+{"type":"status","t":"2026-12-14T15:02:03.400Z","state":"working","title":"api to production","msg":"Dispatching the deploy workflow"}
+{"type":"end","t":"2026-12-14T15:10:00.000Z","exit":0,"state":"done","msg":"api serves 2.4.1 in production","outcome":{"verdict":"serving","tasks":5,"rolled_back":false}}

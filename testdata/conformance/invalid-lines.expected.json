@@ -1,0 +1,93 @@
+{
+  "run": {
+    "feed": "1.0",
+    "run": "20261214T150203Z-shipit-48211-a1b2",
+    "app": "shipit",
+    "version": "1.42.0",
+    "title": "release api 2.4.1 to production",
+    "pid": 48211,
+    "t": "2026-12-14T15:02:03.120Z"
+  },
+  "records": [
+    {
+      "state": "working",
+      "msg": "Unknown keys are ignored",
+      "t": "2026-12-14T15:05:00.000Z"
+    }
+  ],
+  "links": [],
+  "actions": [],
+  "notes": [],
+  "end": {
+    "exit": 1,
+    "state": "error",
+    "msg": "api failed its error check",
+    "outcome": {
+      "verdict": "investigate"
+    },
+    "t": "2026-12-14T15:06:00.000Z"
+  },
+  "partial": true,
+  "ignored": [
+    {
+      "line": 2
+    },
+    {
+      "line": 3
+    },
+    {
+      "line": 4
+    },
+    {
+      "line": 5
+    },
+    {
+      "line": 6
+    },
+    {
+      "line": 7
+    },
+    {
+      "line": 8
+    },
+    {
+      "line": 9
+    },
+    {
+      "line": 10
+    },
+    {
+      "line": 11
+    },
+    {
+      "line": 12
+    },
+    {
+      "line": 13
+    },
+    {
+      "line": 14
+    },
+    {
+      "line": 15
+    },
+    {
+      "line": 16
+    },
+    {
+      "line": 17
+    },
+    {
+      "line": 20
+    },
+    {
+      "line": 21
+    },
+    {
+      "line": 22
+    },
+    {
+      "line": 24
+    }
+  ]
+}

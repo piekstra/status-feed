@@ -1,0 +1,69 @@
+{
+  "run": {
+    "feed": "1.0",
+    "run": "20261214T150203Z-shipit-48211-a1b2",
+    "app": "shipit",
+    "pid": 48211,
+    "t": "2026-12-14T15:02:03.120Z"
+  },
+  "records": [
+    {
+      "id": "c",
+      "state": "working",
+      "msg": "family 👨‍👩‍👧 ok",
+      "t": "2026-12-14T15:03:04.000Z"
+    },
+    {
+      "id": "g",
+      "state": "blocked",
+      "kind": "permission",
+      "title": "Gate",
+      "t": "2026-12-14T15:03:05.000Z"
+    },
+    {
+      "id": "u",
+      "state": "working",
+      "msg": "an unknown key is not checked",
+      "t": "2026-12-14T15:03:08.500Z"
+    }
+  ],
+  "links": [],
+  "actions": [
+    {
+      "id": "g",
+      "label": "Approve",
+      "command": "make deploy",
+      "t": "2026-12-14T15:03:08.000Z"
+    }
+  ],
+  "notes": [],
+  "end": {
+    "exit": 0,
+    "state": "done",
+    "msg": "ok",
+    "outcome": {
+      "verdict": "ok"
+    },
+    "t": "2026-12-14T15:03:10.000Z"
+  },
+  "ignored": [
+    {
+      "line": 2
+    },
+    {
+      "line": 3
+    },
+    {
+      "line": 4
+    },
+    {
+      "line": 7
+    },
+    {
+      "line": 8
+    },
+    {
+      "line": 11
+    }
+  ]
+}

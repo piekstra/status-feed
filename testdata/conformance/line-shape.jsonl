@@ -1,0 +1,6 @@
+{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"20261214T150203Z-shipit-48211-a1b2","app":"shipit","pid":48211}
+{"type":"status","t":"2026-12-14T15:05:01.000Z","id":"a","state":"working","msg":"kept"}
+{"type":"status","t":"2026-12-14T15:05:02.000Z","id":"b","state":"working","msg":"trailing text"} trailing garbage
+{"type":"status","t":"2026-12-14T15:05:03.000Z","id":"c","state":"working","msg":"bad byte ÿ here"}
+{"type":"status","t":"2026-12-14T15:05:04.000Z","id":"d","state":"working","msg":"two objects"}{"type":"status","t":"2026-12-14T15:05:05.000Z","id":"e","state":"working"}
+{"type":"status","t":"2026-12-14T15:05:06.000Z","id":"f","state":"working","msg":"trailing spaces are fine"}   

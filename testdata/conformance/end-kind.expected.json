@@ -1,0 +1,19 @@
+{
+  "run": {
+    "feed": "1.0",
+    "run": "r",
+    "app": "x",
+    "pid": 1,
+    "t": "2026-12-14T15:02:03.120Z"
+  },
+  "records": [],
+  "links": [],
+  "actions": [],
+  "notes": [],
+  "end": null,
+  "ignored": [
+    {
+      "line": 2
+    }
+  ]
+}

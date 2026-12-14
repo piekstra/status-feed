@@ -1,0 +1,14 @@
+{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"20261214T150203Z-shipit-48211-a1b2","app":"shipit","pid":48211}
+{"type":"status","t":"2026-12-14T15:04:01.000Z","id":"","state":"working","msg":"an empty id is the root"}
+{"type":"status","t":"2026-12-14T15:04:02.000Z","id":null,"state":"working","msg":"a null id is the root too"}
+{"type":"status","t":"2026-12-14T10:04:03-05:00","id":"a","state":"working","progress":null,"msg":"any RFC 3339 time is read"}
+{"type":"link","t":"2026-12-14T15:04:04.000Z","id":"a","rel":"","label":"Logs","url":"https://example.com/logs/1"}
+{"type":"link","t":"2026-12-14T15:04:05.000Z","id":"a","label":"Logs","url":"https://example.com/logs/2"}
+{"type":"note","t":"2026-12-14T15:04:06.000Z","level":"info","msg":"line zero","line":0}
+{"type":"note","t":"2026-12-14T15:04:07.000Z","level":"info","msg":"line null","line":null}
+{"type":"status","t":"2026-12-14T15:04:08.000Z","state":"working","state":"done"}
+{"type":"","t":"2026-12-14T15:04:09.000Z","state":"working"}
+{"type":"end","t":"2026-12-14T15:04:10.000Z","exit":null,"state":"done","msg":"null exit"}
+{"type":"end","t":"2026-12-14T15:04:11.000Z","exit":0,"state":"done","msg":"twice","outcome":{"verdict":"a","verdict":"b"}}
+{"type":"end","t":"2026-12-14T15:04:12.000Z","exit":0,"state":"done","msg":"ok"}
+{"type":"progress","t":"2026-12-14T15:04:13.000Z","value":1}
