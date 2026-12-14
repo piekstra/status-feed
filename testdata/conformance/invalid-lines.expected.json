@@ -27,87 +27,67 @@
     },
     "t": "2026-12-14T15:06:00.000Z"
   },
+  "partial": true,
   "ignored": [
     {
-      "line": 2,
-      "reason": "not a JSON object"
+      "line": 2
     },
     {
-      "line": 3,
-      "reason": "no type or no t"
+      "line": 3
     },
     {
-      "line": 4,
-      "reason": "t \"yesterday\" is not an RFC 3339 time"
+      "line": 4
     },
     {
-      "line": 5,
-      "reason": "id \"a//b\" is not a record id"
+      "line": 5
     },
     {
-      "line": 6,
-      "reason": "kind goes with blocked, not working"
+      "line": 6
     },
     {
-      "line": 7,
-      "reason": "progress 140 is outside 0 to 100"
+      "line": 7
     },
     {
-      "line": 8,
-      "reason": "progress goes with working or blocked, not done"
+      "line": 8
     },
     {
-      "line": 9,
-      "reason": "done 6 of total 5 is out of range"
+      "line": 9
     },
     {
-      "line": 10,
-      "reason": "done and total go together"
+      "line": 10
     },
     {
-      "line": 11,
-      "reason": "title, msg or unit is over its limit or holds control characters"
+      "line": 11
     },
     {
-      "line": 12,
-      "reason": "clear takes only an id"
+      "line": 12
     },
     {
-      "line": 13,
-      "reason": "unknown state \"paused\""
+      "line": 13
     },
     {
-      "line": 14,
-      "reason": "url is not an absolute http or https URL"
+      "line": 14
     },
     {
-      "line": 15,
-      "reason": "label is missing, over its limit or holds control characters"
+      "line": 15
     },
     {
-      "line": 16,
-      "reason": "an action needs a command or a url"
+      "line": 16
     },
     {
-      "line": 17,
-      "reason": "unknown level \"debug\""
+      "line": 17
     },
     {
-      "line": 20,
-      "reason": "a feed has one run line"
+      "line": 20
     },
     {
-      "line": 21,
-      "reason": "progress has the wrong JSON type, want int"
+      "line": 21
     },
     {
-      "line": 22,
-      "reason": "end has no exit"
+      "line": 22
     },
     {
-      "line": 24,
-      "reason": "a line after the end"
+      "line": 24
     }
-  ],
-  "partial": true
+  ]
 }

@@ -159,13 +159,14 @@ func safe(name string) string {
 	return name
 }
 
-// reason is err without the path an *os.PathError repeats.
+// reason is err without the path an *os.PathError repeats, escaped like a
+// file name, since a reason can quote what a feed's writer wrote.
 func reason(err error) string {
 	var pe *os.PathError
 	if errors.As(err, &pe) {
-		return pe.Op + ": " + pe.Err.Error()
+		return safe(pe.Op + ": " + pe.Err.Error())
 	}
-	return strings.TrimPrefix(err.Error(), "statusfeed: ")
+	return safe(strings.TrimPrefix(err.Error(), "statusfeed: "))
 }
 
 func render(w io.Writer, r shown, pad string) {
@@ -243,7 +244,7 @@ func validate(args []string, stdout, stderr io.Writer) int {
 			continue
 		}
 		for _, p := range feed.Ignored {
-			fmt.Fprintf(stdout, "%s:%d: %s\n", safe(f), p.Line, p.Reason)
+			fmt.Fprintf(stdout, "%s:%d: %s\n", safe(f), p.Line, safe(p.Reason))
 			bad = true
 		}
 		if feed.Partial {

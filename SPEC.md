@@ -59,7 +59,7 @@ Every string value of a key this spec defines, in every type (`origin` and `outc
 
 `command` and `url` also contain no invisible format characters at all (Unicode category Cf, such as U+200B), so what a person reads is what runs or opens.
 
-A reader ignores a line with such a string that breaks these rules, and ignores the whole file when it is the `run` line. Keys this spec does not define are not checked, since a reader ignores them. A writer cleans the text fields (`title`, `msg`, `label`, `unit`, `detail`): it replaces each control character with a space, drops bidirectional controls, collapses runs of whitespace to one space (keeping a `detail`'s line feeds and tabs), trims the ends, and cuts text over its limit at a character boundary so it ends with `…` within the limit. It refuses a `command` or `url` that breaks the rules rather than changing it.
+A reader ignores a line with such a string that breaks these rules, and ignores the whole file when it is the `run` line. Keys this spec does not define are not checked, since a reader ignores them. A writer cleans the text fields (`title`, `msg`, `label`, `unit`, `detail`): it replaces each control character with a space (except a `detail`'s line feeds and tabs), drops bidirectional controls, collapses runs of whitespace to one space in the one-line fields (a `detail` keeps its spacing), trims the ends, and cuts text over its limit at a character boundary so it ends with `…` within the limit. It refuses a `command` or `url` that breaks the rules rather than changing it.
 
 A host renders every string as text, never as markup, and SHOULD show any remaining invisible format characters visibly or drop them.
 
@@ -159,7 +159,7 @@ The last line of a run that ended normally.
 | `exit` | yes | The process's exit code |
 | `state` | yes | `done` when the run did what it was asked, `error` when it failed, `idle` when it was interrupted or canceled |
 | `msg` | yes | The outcome in one line, at most 2048 bytes |
-| `outcome` | no | At most 32 keys from `[a-z0-9_]{1,32}`, each a string of at most 256 bytes, a number or a boolean: stable facts a host or program can act on, such as a verdict or the id of what was made |
+| `outcome` | no | At most 32 keys from `[a-z0-9_]{1,32}`, each a string of at most 256 bytes, a finite number or a boolean: stable facts a host or program can act on, such as a verdict or the id of what was made |
 
 Nothing follows an `end` line.
 
@@ -171,7 +171,7 @@ A host:
 - Ignores the whole file when its first line is not a valid `run` line, its `feed` major version is one it does not know, or its `run` id is not the file's name without `.jsonl`.
 - Ignores any other line that is not a JSON object, lacks `type` or `t`, or breaks a rule above, and keeps reading.
 - Ignores types and keys it does not know: a newer minor version may add them.
-- Ignores every line after an `end` line, whatever its type.
+- Ignores every line after an `end` line, whatever its type, and every `run` line but the first.
 - Reduces the lines in order: `status` replaces or clears records, `link` and `action` add or replace, `note` appends, `end` ends.
 
 A run is in one of three conditions:

@@ -15,7 +15,19 @@ var update = flag.Bool("update", false, "rewrite testdata/conformance/*.expected
 
 // notFeed is the expected state of a file a reader ignores whole.
 type notFeed struct {
-	NotFeed string `json:"not_feed"`
+	NotFeed bool `json:"not_feed"`
+}
+
+// lineOnly is an ignored line as the fixtures record it: the reason is this
+// library's wording, not part of the format, so it stays out of them.
+type lineOnly struct {
+	Line int `json:"line"`
+}
+
+// contract is a Feed with ignored lines reduced to their numbers.
+type contract struct {
+	*Feed
+	Ignored []lineOnly `json:"ignored"`
 }
 
 func TestConformance(t *testing.T) {
@@ -33,12 +45,18 @@ func TestConformance(t *testing.T) {
 			}
 			defer file.Close()
 			feed, err := Read(file)
-			var got any = feed
+			var got any
 			if err != nil {
 				if !errors.Is(err, ErrNotFeed) {
 					t.Fatal(err)
 				}
-				got = notFeed{NotFeed: strings.TrimPrefix(err.Error(), ErrNotFeed.Error()+": ")}
+				got = notFeed{NotFeed: true}
+			} else {
+				c := contract{Feed: feed, Ignored: []lineOnly{}}
+				for _, p := range feed.Ignored {
+					c.Ignored = append(c.Ignored, lineOnly{Line: p.Line})
+				}
+				got = c
 			}
 			var buf bytes.Buffer
 			enc := json.NewEncoder(&buf)

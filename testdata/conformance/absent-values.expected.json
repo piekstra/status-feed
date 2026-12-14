@@ -43,28 +43,22 @@
   },
   "ignored": [
     {
-      "line": 7,
-      "reason": "line is below 1"
+      "line": 7
     },
     {
-      "line": 9,
-      "reason": "key \"state\" appears twice"
+      "line": 9
     },
     {
-      "line": 10,
-      "reason": "no type or no t"
+      "line": 10
     },
     {
-      "line": 11,
-      "reason": "end has no exit"
+      "line": 11
     },
     {
-      "line": 12,
-      "reason": "key \"verdict\" appears twice"
+      "line": 12
     },
     {
-      "line": 14,
-      "reason": "a line after the end"
+      "line": 14
     }
   ]
 }

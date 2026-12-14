@@ -35,6 +35,9 @@ jobs:
 
   check:
     needs: test
+    if: always()
     runs-on: ubuntu-slim
     steps:
-      - run: echo "tests passed on every platform"
+      # A skipped job counts as passing for a required check, so fail
+      # unless every test leg succeeded.
+      - run: test "${{ needs.test.result }}" = success

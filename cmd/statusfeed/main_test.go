@@ -93,3 +93,15 @@ func TestShowSurvivesParentLoops(t *testing.T) {
 		t.Fatal("show did not finish")
 	}
 }
+
+func TestReasonsQuotingAFeedAreEscaped(t *testing.T) {
+	dir := t.TempDir()
+	line := `{"type":"run","t":"2026-12-14T15:00:00.000Z","feed":"1.0","run":"r1","app":"x","pid":1,"origin":{"A\u001b]0;owned\u0007":5}}` + "\n"
+	os.WriteFile(filepath.Join(dir, "r1.jsonl"), []byte(line), 0o600)
+	var out, errOut bytes.Buffer
+	run([]string{"show", dir}, &out, &errOut)
+	run([]string{"validate", filepath.Join(dir, "r1.jsonl")}, &out, &out)
+	if strings.ContainsRune(out.String()+errOut.String(), 0x1b) {
+		t.Errorf("a raw escape reached the output:\n%q\n%q", out.String(), errOut.String())
+	}
+}

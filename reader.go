@@ -312,7 +312,7 @@ func strict(line []byte, v any) error {
 	if err := dec.Decode(v); err != nil {
 		var te *json.UnmarshalTypeError
 		if errors.As(err, &te) && te.Field != "" {
-			return fmt.Errorf("%s has the wrong JSON type, want %s", te.Field, te.Type)
+			return fmt.Errorf("%q has the wrong JSON type, want %s", te.Field, te.Type)
 		}
 		return errors.New("not a JSON object")
 	}

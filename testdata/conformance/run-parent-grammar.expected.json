@@ -1,3 +1,3 @@
 {
-  "not_feed": "line 1: parent \"not a run id\" is not a run id"
+  "not_feed": true
 }

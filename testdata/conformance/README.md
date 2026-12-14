@@ -7,7 +7,7 @@ Each `<name>.jsonl` is a feed. Its name says what it tests, so it is exempt from
 A file a reader ignores whole (its first line is not a valid `run` line, or names an unknown major version) expects one key:
 
 ```json
-{"not_feed": "<why>"}
+{"not_feed": true}
 ```
 
 Any other file expects:
@@ -20,15 +20,15 @@ Any other file expects:
 | `actions` | The latest action per `id`, in the order each `id` first had one |
 | `notes` | Notes in line order |
 | `end` | The `end` line, or `null` |
-| `ignored` | Every line ignored for breaking a rule: `{"line": <1-based>, "reason": "<why>"}`, in line order. Lines of unknown types are not listed, except after an `end`, where every line is listed |
+| `ignored` | Every line ignored for breaking a rule: `{"line": <1-based>}`, in line order. Lines of unknown types are not listed, except after an `end`, where every line is listed |
 | `partial` | `true` when the last line had no line feed and was left unread; absent otherwise |
 
 Only keys SPEC.md defines appear, and never `type`: a key it does not define is dropped, from `run` and every entry. Optional keys a line did not carry, or carried as `null` or an empty string, are absent. `t` stays on every entry as written.
 
 ## What to compare
 
-Compare everything except two strings that are this library's wording, not part of the format: each `ignored[].reason`, and the text of `not_feed`. A reader passes when it ignores the same lines and the same files, and derives the same records, links, actions, notes and end.
+Compare everything. Why a line or file was ignored is each reader's own wording, so the fixtures hold only which ones were (`statusfeed validate` prints this library's reasons). A reader passes when it ignores the same lines and the same files, and derives the same records, links, actions, notes and end.
 
 ## Changing them
 
-`go test -run TestConformance -update` rewrites every `.expected.json` from the Go reader. Review the diff against SPEC.md before committing: these files are the format's contract, so a change in them is a change to what every reader must do.
+`go test -run TestConformance -update` rewrites every `.expected.json` from the Go reader. Rewording a message never changes them, so a diff here is always a change to what every reader must do: review it against SPEC.md before committing.

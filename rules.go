@@ -3,6 +3,7 @@ package statusfeed
 import (
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"regexp"
 	"strings"
@@ -269,7 +270,15 @@ func checkOutcome(o map[string]any) error {
 			if !textOK(v, MaxScalar, false) {
 				return fmt.Errorf("outcome %s is over %d bytes or holds control characters", k, MaxScalar)
 			}
-		case bool, float64, float32, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		case float64:
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return fmt.Errorf("outcome %s is not a finite number", k)
+			}
+		case float32:
+			if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+				return fmt.Errorf("outcome %s is not a finite number", k)
+			}
+		case bool, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 		default:
 			return fmt.Errorf("outcome %s is not a string, number or boolean", k)
 		}

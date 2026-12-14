@@ -48,28 +48,22 @@
   },
   "ignored": [
     {
-      "line": 2,
-      "reason": "unit goes with done and total"
+      "line": 2
     },
     {
-      "line": 3,
-      "reason": "detail or file is over its limit or holds control characters"
+      "line": 3
     },
     {
-      "line": 4,
-      "reason": "title, msg or unit is over its limit or holds control characters"
+      "line": 4
     },
     {
-      "line": 7,
-      "reason": "command is not one line within its limit, or holds control, bidirectional or invisible characters"
+      "line": 7
     },
     {
-      "line": 8,
-      "reason": "command is not one line within its limit, or holds control, bidirectional or invisible characters"
+      "line": 8
     },
     {
-      "line": 11,
-      "reason": "outcome verdict is over 256 bytes or holds control characters"
+      "line": 11
     }
   ]
 }

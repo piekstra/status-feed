@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -312,5 +313,29 @@ func TestReadFileWantsTheRunIDAsTheFileName(t *testing.T) {
 	}
 	if _, err := ReadFile(filepath.Join(dir, "r2.jsonl")); !errors.Is(err, ErrNotFeed) {
 		t.Errorf("a copy under another run's name: %v, want ErrNotFeed", err)
+	}
+}
+
+func TestEndRefusesNonFiniteOutcomesAndStaysOpen(t *testing.T) {
+	dir := t.TempDir()
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir})})
+	if err := r.End(End{State: Done, Msg: "ok", Outcome: map[string]any{"ratio": math.NaN()}}); err == nil {
+		t.Fatal("NaN is refused")
+	}
+	if err := r.End(End{State: Done, Msg: "ok", Outcome: map[string]any{"ratio": 0.5}}); err != nil {
+		t.Fatalf("the run is still open for a valid end: %v", err)
+	}
+	feed, _ := ReadFile(one(t, dir))
+	if feed.End == nil || feed.End.Outcome["ratio"] != 0.5 {
+		t.Errorf("end %+v", feed.End)
+	}
+}
+
+func TestDetailKeepsItsSpacing(t *testing.T) {
+	if got := cleanDetail("  a  b\n\tc\x07d  ", MaxDetail); got != "a  b\n\tc d" {
+		t.Errorf("cleanDetail = %q", got)
+	}
+	if got := clean("  a  b\n\tc  ", MaxMsg); got != "a b c" {
+		t.Errorf("clean = %q", got)
 	}
 }
