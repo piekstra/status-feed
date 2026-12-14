@@ -20,6 +20,8 @@ func TestShowARunningRunWithABlockedRecord(t *testing.T) {
 	r.Status(statusfeed.Record{State: statusfeed.Working, Msg: "Rolling out"})
 	r.Status(statusfeed.Record{ID: "api/gate", State: statusfeed.Blocked, Kind: statusfeed.Permission, Title: "Gate", Msg: "Waits on approval"})
 	r.Action(statusfeed.Action{ID: "api/gate", Label: "Approve", Command: "shipit approve 11f72f"})
+	// The run stays open while show reads it; end it so its file can be removed.
+	t.Cleanup(func() { r.End(statusfeed.End{State: statusfeed.Done, Msg: "ok"}) })
 
 	var out, errOut bytes.Buffer
 	if code := run([]string{"show"}, &out, &errOut); code != 0 {
