@@ -5,6 +5,8 @@
 
 use std::fmt::Write as _;
 
+use crate::rules::{Invalid, Rule};
+
 /// Longest decoded `msg`, in bytes.
 pub const MAX_MSG: usize = 2048;
 /// Longest decoded `title`, in bytes.
@@ -86,9 +88,9 @@ impl Report {
 
 /// Builds the escape sequence for `r`, terminated with ST. Title and msg are
 /// cleaned to one line within the protocol's limits.
-pub fn encode(r: &Report) -> Result<String, String> {
+pub fn encode(r: &Report) -> Result<String, Invalid> {
     if !r.id.is_empty() && !valid_id(&r.id) {
-        return Err(format!("osc7501: id {:?} is not slash-joined [A-Za-z0-9_.+-]{{1,32}} segments within {MAX_ID} bytes and {MAX_DEPTH} levels", r.id));
+        return Err(Invalid::new(Rule::Id, format!("osc7501: id {:?} is not slash-joined [A-Za-z0-9_.+-]{{1,32}} segments within {MAX_ID} bytes and {MAX_DEPTH} levels", r.id)));
     }
     if r.state == State::Clear
         && (r.kind.is_some()
@@ -97,29 +99,38 @@ pub fn encode(r: &Report) -> Result<String, String> {
             || !r.title.is_empty()
             || !r.msg.is_empty())
     {
-        return Err("osc7501: clear takes only an id".into());
+        return Err(Invalid::new(Rule::Clear, "osc7501: clear takes only an id"));
     }
     if r.kind.is_some() && r.state != State::Blocked {
-        return Err(format!(
-            "osc7501: kind goes with blocked, not {}",
-            r.state.as_str()
+        return Err(Invalid::new(
+            Rule::Kind,
+            format!("osc7501: kind goes with blocked, not {}", r.state.as_str()),
         ));
     }
     if let Some(p) = r.progress {
         if r.state != State::Working && r.state != State::Blocked {
-            return Err(format!(
-                "osc7501: progress goes with working or blocked, not {}",
-                r.state.as_str()
+            return Err(Invalid::new(
+                Rule::Progress,
+                format!(
+                    "osc7501: progress goes with working or blocked, not {}",
+                    r.state.as_str()
+                ),
             ));
         }
         if p > 100 {
-            return Err(format!("osc7501: progress {p} is outside 0 to 100"));
+            return Err(Invalid::new(
+                Rule::Progress,
+                format!("osc7501: progress {p} is outside 0 to 100"),
+            ));
         }
     }
     if !r.app.is_empty() && !valid_name(&r.app) {
-        return Err(format!(
-            "osc7501: app {:?} is outside [A-Za-z0-9_.+-]{{1,32}}",
-            r.app
+        return Err(Invalid::new(
+            Rule::App,
+            format!(
+                "osc7501: app {:?} is outside [A-Za-z0-9_.+-]{{1,32}}",
+                r.app
+            ),
         ));
     }
     let mut b = String::from("\x1b]7501;state=");

@@ -1,7 +1,9 @@
 //! Reads every feed in a directory and fails on any line it would ignore,
 //! or on a feed whose host identity is not this host's, for checking this
 //! crate against feeds another writer made on this host:
-//! `cargo run --example check -- <dir>`.
+//! `cargo run --example check -- <dir>`. It exits 0 when every feed passes,
+//! 1 for a failure its output describes, and 2 for a usage error, as the
+//! `statusfeed` command does.
 
 use std::process::ExitCode;
 
@@ -16,8 +18,21 @@ fn main() -> ExitCode {
     let here = Here::this_host(Utc::now());
     let mut bad = false;
     let mut seen = 0;
-    for entry in std::fs::read_dir(&dir).expect("a readable directory") {
-        let path = entry.expect("a directory entry").path();
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) => {
+            eprintln!("check: {dir}: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    for entry in entries {
+        let path = match entry {
+            Ok(entry) => entry.path(),
+            Err(e) => {
+                eprintln!("check: {dir}: {e}");
+                return ExitCode::FAILURE;
+            }
+        };
         if path.extension().and_then(|e| e.to_str()) != Some("jsonl") {
             continue;
         }
