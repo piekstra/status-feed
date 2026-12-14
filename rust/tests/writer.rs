@@ -1168,7 +1168,7 @@ fn a_read_failure_keeps_its_io_error() {
     let d = Dir::new("readerr");
     let e = read_file(d.0.join("missing.jsonl")).unwrap_err();
     assert!(matches!(e, ReadError::Io(_)), "{e:?}");
-    assert_eq!(e.to_string(), "reading the feed failed");
+    assert_eq!(e.to_string(), "statusfeed: reading the feed failed");
     let source = std::error::Error::source(&e).expect("the I/O error is its source");
     let io = source.downcast_ref::<std::io::Error>().unwrap();
     assert_eq!(io.kind(), std::io::ErrorKind::NotFound);
