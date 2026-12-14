@@ -64,6 +64,11 @@ type Run struct {
 	last    map[string]Record
 	lastAt  map[string]time.Time
 	pending map[string]Record
+	// links and actions hold the record id of each link key and action
+	// written, and notes counts notes, to keep to what a reader keeps.
+	links   map[string]string
+	actions map[string]bool
+	notes   int
 }
 
 // Start begins a run. It opens the run's file when STATUS_FEED_DIR names a
@@ -81,7 +86,8 @@ func Start(o Options) (*Run, error) {
 	if now == nil {
 		now = time.Now
 	}
-	r := &Run{app: o.App, term: o.Terminal, now: now, last: map[string]Record{}, lastAt: map[string]time.Time{}, pending: map[string]Record{}}
+	r := &Run{app: o.App, term: o.Terminal, now: now, last: map[string]Record{}, lastAt: map[string]time.Time{},
+		pending: map[string]Record{}, links: map[string]string{}, actions: map[string]bool{}}
 	dir := getenv(EnvDir)
 	if dir == "" || !filepath.IsAbs(dir) {
 		return r, nil
@@ -216,8 +222,19 @@ func (r *Run) Status(rec Record) error {
 		r.forget(rec.ID)
 	} else if r.hold(rec, at) {
 		return nil
+	} else if _, known := r.last[rec.ID]; !known && len(r.last) >= MaxRecords {
+		return r.overCount("status")
 	}
 	return r.writeStatus(rec, at)
+}
+
+// overCount records and returns a skip for a line past what a reader keeps:
+// MaxRecords records at once, MaxLinks links, MaxActions actions, MaxNotes
+// notes. The caller holds mu.
+func (r *Run) overCount(kind string) error {
+	skip := &TruncatedError{Kind: kind, Skipped: true, Budget: true}
+	r.err = skip
+	return skip
 }
 
 // writeStatus writes rec and mirrors the root record to the terminal; the
@@ -289,12 +306,23 @@ func (r *Run) pendingIDs() []string {
 // forget drops what the throttle remembers of id and every record beneath
 // it, as a clear removes them for a reader; the caller holds mu.
 func (r *Run) forget(id string) {
+	under := func(k string) bool { return id == "" || k == id || strings.HasPrefix(k, id+"/") }
 	for _, m := range []map[string]Record{r.last, r.pending} {
 		for k := range m {
-			if id == "" || k == id || strings.HasPrefix(k, id+"/") {
+			if under(k) {
 				delete(m, k)
 				delete(r.lastAt, k)
 			}
+		}
+	}
+	for k, owner := range r.links {
+		if under(owner) {
+			delete(r.links, k)
+		}
+	}
+	for k := range r.actions {
+		if under(k) {
+			delete(r.actions, k)
 		}
 	}
 }
@@ -313,8 +341,17 @@ func (r *Run) Link(l Link) error {
 	}
 	at := r.now()
 	r.flushDue(at)
+	key := l.ID + "\x00" + l.Rel
+	if l.Rel == "" {
+		key = l.ID + "\x00\x00" + l.Label
+	}
+	if _, known := r.links[key]; !known && len(r.links) >= MaxLinks {
+		return r.overCount("link")
+	}
 	l.T = stamp(at)
-	return r.write("link", l)
+	err := r.write("link", l)
+	r.links[key] = l.ID
+	return err
 }
 
 // Action records what would unblock the record a.ID. Its command must be one
@@ -331,8 +368,13 @@ func (r *Run) Action(a Action) error {
 	}
 	at := r.now()
 	r.flushDue(at)
+	if !r.actions[a.ID] && len(r.actions) >= MaxActions {
+		return r.overCount("action")
+	}
 	a.T = stamp(at)
-	return r.write("action", a)
+	err := r.write("action", a)
+	r.actions[a.ID] = true
+	return err
 }
 
 // Note records a milestone or a diagnostic. Past WriterBudget it is
@@ -351,7 +393,11 @@ func (r *Run) Note(n Note) error {
 	}
 	at := r.now()
 	r.flushDue(at)
+	if r.notes >= MaxNotes {
+		return r.overCount("note")
+	}
 	n.T = stamp(at)
+	r.notes++
 	return r.write("note", n)
 }
 

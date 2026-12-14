@@ -155,7 +155,7 @@ func Read(r io.Reader) (*Feed, error) {
 }
 
 // apply folds one line into the feed and returns why it was ignored, or "".
-func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
+func (f *Feed) apply(n int, line []byte, records map[string]Record) (reason string) {
 	if len(line) > MaxLine {
 		return fmt.Sprintf("over %d bytes", MaxLine)
 	}
@@ -177,7 +177,8 @@ func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
 		return fmt.Sprintf("t %q is not an RFC 3339 time", *head.T)
 	}
 	defer func() {
-		if t.After(f.last) {
+		// Only a line the reader kept says the run was alive then.
+		if reason == "" && t.After(f.last) {
 			f.last = t
 		}
 	}()
@@ -409,6 +410,10 @@ const (
 	Unknown Condition = "unknown"
 )
 
+// futureSlack is how far ahead of the reader's clock a writer's clock may run
+// before its times are not trusted.
+const futureSlack = time.Hour
+
 // Condition says how the run stands at now. alive reports whether a process
 // with pid runs and started no later than since; a host checks the start
 // time so a reused pid does not count. A run written in another boot session
@@ -420,7 +425,9 @@ func (f *Feed) Condition(alive func(pid int, since time.Time) bool, now time.Tim
 		return Ended
 	}
 	if !sameHost(f.Run) {
-		if now.Sub(f.last) > WaitingLimit {
+		// A last line dated well ahead of now cannot be trusted to bound the
+		// run, so it cannot keep the run unknown either.
+		if f.last.After(now.Add(futureSlack)) || now.Sub(f.last) > WaitingLimit {
 			return Lost
 		}
 		return Unknown

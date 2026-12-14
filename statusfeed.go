@@ -87,9 +87,10 @@ const (
 // its wait live when the end names no expiry.
 const WaitingLimit = 24 * time.Hour
 
-// What the reference reader keeps of one file, so a feed that grows without
-// end cannot exhaust a host's memory. Past any of them it stops reading or
-// keeping more, and marks the feed Truncated.
+// What a reader keeps of one file, so a feed that grows without end cannot
+// exhaust a host's memory, and what a writer keeps to, so a conforming feed
+// never reaches them: past any of them a reader stops reading or keeping
+// more and marks the feed Truncated, and a writer skips the line.
 const (
 	MaxFileBytes = 16 << 20
 	MaxRecords   = 256

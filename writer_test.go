@@ -246,7 +246,7 @@ func TestConcurrentWritersKeepWholeLines(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for j := range 50 {
+			for j := range 30 { // 240 records, under the MaxRecords a writer keeps
 				r.Status(Record{ID: fmt.Sprintf("w%d/%d", i, j), State: Working, Msg: strings.Repeat("x", 500)})
 			}
 		}()
@@ -255,7 +255,7 @@ func TestConcurrentWritersKeepWholeLines(t *testing.T) {
 	r.End(End{State: Done, Msg: "ok"})
 	data, _ := os.ReadFile(one(t, dir))
 	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	if len(lines) != 1+8*50+1 {
+	if len(lines) != 1+8*30+1 {
 		t.Fatalf("%d lines", len(lines))
 	}
 	for i, l := range lines {
@@ -609,5 +609,54 @@ func TestReaderCapsLinksActionsAndNotes(t *testing.T) {
 	feed, err = Read(strings.NewReader(head + pad + tail))
 	if err != nil || !feed.Truncated || feed.End != nil {
 		t.Errorf("an end past MaxFileBytes is not read: %v, end %v", err, feed.End)
+	}
+}
+
+func TestAWriterKeepsToWhatAReaderKeeps(t *testing.T) {
+	dir := t.TempDir()
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir})})
+	var skipped int
+	count := func(err error) {
+		var tr *TruncatedError
+		if errors.As(err, &tr) && tr.Budget {
+			skipped++
+		}
+	}
+	for i := range MaxRecords + 5 {
+		count(r.Status(Record{ID: fmt.Sprintf("r%d", i), State: Working}))
+	}
+	for i := range MaxLinks + 5 {
+		count(r.Link(Link{Label: fmt.Sprintf("l%d", i), URL: "https://example.com"}))
+	}
+	for i := range MaxActions + 5 {
+		count(r.Action(Action{ID: fmt.Sprintf("a%d", i), Label: "x", Command: fmt.Sprint(i)}))
+	}
+	for range MaxNotes + 5 {
+		count(r.Note(Note{Level: LevelInfo, Msg: "n"}))
+	}
+	r.End(End{State: Done, Msg: "ok"})
+	feed, err := ReadFile(one(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if feed.Truncated || len(feed.Records) != MaxRecords || len(feed.Links) != MaxLinks || len(feed.Actions) != MaxActions || len(feed.Notes) != MaxNotes || feed.End == nil {
+		t.Errorf("truncated %v records %d links %d notes %d", feed.Truncated, len(feed.Records), len(feed.Links), len(feed.Notes))
+	}
+	if skipped != 4*5 {
+		t.Errorf("%d skips reported", skipped)
+	}
+}
+
+func TestAFutureDatedRunFromAnotherHostIsLost(t *testing.T) {
+	at := time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC)
+	line := `{"type":"run","t":"2026-12-14T15:00:00.000Z","feed":"1.0","run":"r1","app":"x","pid":1,"boot":"elsewhere"}` + "\n" +
+		`{"type":"status","t":"2099-01-01T00:00:00Z","state":"working"}` + "\n" +
+		`{"type":"status","t":"2100-01-01T00:00:00Z","state":"bogus"}` + "\n"
+	feed, err := Read(strings.NewReader(line))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := feed.Condition(nil, at); c != Lost {
+		t.Errorf("a run dated far ahead of the reader's clock is %s, want lost", c)
 	}
 }

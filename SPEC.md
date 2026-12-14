@@ -36,7 +36,7 @@ A program that finds no feed carries on unchanged: it MUST NOT print anything ab
 - Only the process that created the file writes to it. A writer never truncates, renames or deletes a feed file.
 - Each line is one UTF-8 JSON object followed by one line feed (`\n`), written with a single `write` call. JSON encoding keeps line feeds out of the object.
 - A line is at most 8192 bytes, line feed included.
-- A file stays under 16 MiB, so a reader that bounds what it reads still reaches the end line. A writer writes a report that keeps its record's state and kind at most once a second, holding the latest one until then and writing any it holds before the end line, so the last report is never lost; a new record or a change of state or kind goes in at once. Past 15 MiB it writes only new records, changes of state or kind, actions and the end. It keeps the last 8192 bytes for the end line.
+- A file stays under 16 MiB, so a reader that bounds what it reads still reaches the end line. A writer writes a report that keeps its record's state and kind at most once a second, holding the latest one until then and writing any it holds before the end line, so the last report is never lost; a new record or a change of state or kind goes in at once. Past 15 MiB it writes only new records, changes of state or kind, actions and the end. It keeps the last 8192 bytes for the end line. It also keeps to what a reader keeps: at most 256 records at once, 256 links, 256 actions and 1024 notes, skipping more, so a conforming feed is never cut short by a reader.
 
 ## Lines
 
@@ -183,7 +183,7 @@ A run is in one of four conditions:
 
 1. **Ended**, when it has an `end` line. Its state is the `end` line's.
 2. **Running**, when it has no `end` line and a process with its `pid` is alive and started no later than the `run` line's `t`. The root record, when there is one, says what it is doing.
-3. **Unknown**, when it has no `end` line and its `boot` or `pidns` is not the host's own (it runs in a container, a virtual machine or WSL), or the host cannot read its own: its `pid` names another process here. A host shows it as running, marked as not verifiable, until 24 hours after its last line, when it reads as lost: nothing here can tell such a run is still going, and a reboot gives every earlier run a boot session that is not the host's.
+3. **Unknown**, when it has no `end` line and its `boot` or `pidns` is not the host's own (it runs in a container, a virtual machine or WSL), or the host cannot read its own: its `pid` names another process here. A host shows it as running, marked as not verifiable, until 24 hours after its last line that the reader kept, when it reads as lost; a last line dated more than an hour ahead of the host's clock makes it lost at once, since such times cannot bound it: nothing here can tell such a run is still going, and a reboot gives every earlier run a boot session that is not the host's.
 4. **Lost**, otherwise: it stopped without reporting (killed, crashed). A host says so and MUST NOT show its `working` or `blocked` records as live.
 
 Once a run is ended or lost, its `working` and `blocked` records are no longer live, as a terminal drops them when a program exits; its `done` and `error` records stay. A run that ended `blocked` is the exception: its `blocked` records and their actions stay live, since the program exited but what it started waits on a person. A host shows them as waiting with nothing watching until the end's `expires` or 24 hours after the end, whichever is sooner, since `expires` comes from the writer, and MAY drop them sooner when a later run with the same `app` reports the same record id or the user dismisses them. Writers never change a finished file, so a host keeps dismissals itself.
@@ -194,7 +194,7 @@ A run whose `parent` names another run in the same directory belongs under that 
 
 The host owns the directory and decides how long files stay. A host SHOULD remove the files of runs that ended or were lost after a period of its choosing, and its directory when the session or tab it made it for goes away.
 
-A host MAY bound what it reads of one file, since a feed can grow without end. The reference reader reads at most 16 MiB of a file and keeps at most 256 records, 256 links, 256 actions, 1024 notes and 1024 ignored lines, and says when it stopped short.
+A host MAY bound what it reads of one file, since a feed can grow without end. The reference reader reads at most 16 MiB of a file and keeps at most 256 records, 256 links, 256 actions, 1024 notes and 1024 ignored lines, the same counts writers keep to, and says when it stopped short; a conforming feed never makes it stop short.
 
 ## Security
 
