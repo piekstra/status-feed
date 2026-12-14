@@ -9,6 +9,79 @@ use serde_json::Value;
 use crate::osc7501::{bidi, control, valid_id, valid_name};
 use crate::*;
 
+/// Input no feed may hold, so nothing was written: the rule it broke, and
+/// why in words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invalid {
+    rule: Rule,
+    why: String,
+}
+
+impl Invalid {
+    pub(crate) fn new(rule: Rule, why: impl Into<String>) -> Self {
+        Invalid {
+            rule,
+            why: why.into(),
+        }
+    }
+
+    /// The rule the input broke.
+    pub fn rule(&self) -> Rule {
+        self.rule
+    }
+}
+
+impl std::fmt::Display for Invalid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
+impl std::error::Error for Invalid {}
+
+/// Which rule an input broke, by what it got wrong.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Rule {
+    /// A run line's feed version, run id, pid, parent, boot, pidns or
+    /// origin key.
+    Run,
+    /// An app name outside `[A-Za-z0-9_.+-]{1,32}`.
+    App,
+    /// A record id that is not slash-joined segments within its limits.
+    Id,
+    /// A clear with more than an id.
+    Clear,
+    /// An end state other than done, error, idle or blocked.
+    State,
+    /// A kind on a state other than blocked.
+    Kind,
+    /// Progress on a state other than working or blocked, or outside 0 to
+    /// 100.
+    Progress,
+    /// Done and total apart, out of range or on the wrong state, or a unit
+    /// without them.
+    Count,
+    /// Text that is missing where it is required, over its limit, or holding
+    /// characters it may not.
+    Text,
+    /// A link's rel outside `[a-z0-9_-]{1,32}`.
+    Rel,
+    /// A URL that is not an absolute http or https URL.
+    Url,
+    /// An action with no command or URL, or a command that is not one line
+    /// a user can run as shown.
+    Command,
+    /// A note's line below 1.
+    Line,
+    /// An end's expires on a state other than blocked, or not an RFC 3339
+    /// time.
+    Expires,
+    /// An end's outcome: too many keys, a bad key, or a value that is not a
+    /// short string, a finite number or a boolean.
+    Outcome,
+}
+
 pub(crate) fn valid_run_id(id: &str) -> bool {
     let b = id.as_bytes();
     !b.is_empty()
@@ -99,61 +172,82 @@ fn opt_text_ok(s: &Option<String>, limit: usize) -> bool {
     s.as_deref().is_none_or(|s| text_ok(s, limit, false))
 }
 
-pub(crate) fn check_run(r: &RunInfo) -> Result<(), String> {
+pub(crate) fn check_run(r: &RunInfo) -> Result<(), Invalid> {
     let Some(major) = valid_feed_version(&r.feed) else {
-        return Err(format!("feed {:?} is not MAJOR.MINOR", r.feed));
+        return Err(Invalid::new(
+            Rule::Run,
+            format!("feed {:?} is not MAJOR.MINOR", r.feed),
+        ));
     };
     if major != VERSION.split('.').next().unwrap_or("") {
-        return Err(format!(
-            "feed major version {major} is not one this reader knows"
+        return Err(Invalid::new(
+            Rule::Run,
+            format!("feed major version {major} is not one this reader knows"),
         ));
     }
     if !valid_run_id(&r.run) {
-        return Err(format!("run {:?} is not a run id", r.run));
+        return Err(Invalid::new(
+            Rule::Run,
+            format!("run {:?} is not a run id", r.run),
+        ));
     }
     if !valid_name(&r.app) {
-        return Err(format!(
-            "app {:?} is outside [A-Za-z0-9_.+-]{{1,32}}",
-            r.app
+        return Err(Invalid::new(
+            Rule::App,
+            format!("app {:?} is outside [A-Za-z0-9_.+-]{{1,32}}", r.app),
         ));
     }
     if r.pid <= 0 {
-        return Err("pid is missing".into());
+        return Err(Invalid::new(Rule::Run, "pid is missing"));
     }
     if let Some(p) = &r.parent {
         if !valid_run_id(p) {
-            return Err(format!("parent {p:?} is not a run id"));
+            return Err(Invalid::new(
+                Rule::Run,
+                format!("parent {p:?} is not a run id"),
+            ));
         }
     }
     if !opt_text_ok(&r.boot, MAX_IDENTITY) || !opt_text_ok(&r.pidns, MAX_IDENTITY) {
-        return Err("boot or pidns is over its limit or holds control characters".into());
+        return Err(Invalid::new(
+            Rule::Run,
+            "boot or pidns is over its limit or holds control characters",
+        ));
     }
     if !opt_text_ok(&r.title, MAX_TITLE) || !opt_text_ok(&r.version, MAX_VERSION) {
-        return Err("title or version is over its limit or holds control characters".into());
+        return Err(Invalid::new(
+            Rule::Text,
+            "title or version is over its limit or holds control characters",
+        ));
     }
     for (k, v) in &r.origin {
         if !valid_origin_key(k) {
-            return Err(format!(
-                "origin key {k:?} is not an environment variable name"
+            return Err(Invalid::new(
+                Rule::Run,
+                format!("origin key {k:?} is not an environment variable name"),
             ));
         }
         if !text_ok(v, MAX_ORIGIN, false) {
-            return Err(format!(
-                "origin {k} is over its limit or holds control characters"
+            return Err(Invalid::new(
+                Rule::Text,
+                format!("origin {k} is over its limit or holds control characters"),
             ));
         }
     }
     Ok(())
 }
 
-pub(crate) fn check_id(id: &Option<String>) -> Result<(), String> {
+pub(crate) fn check_id(id: &Option<String>) -> Result<(), Invalid> {
     match id {
-        Some(id) if !valid_id(id) => Err(format!("id {id:?} is not a record id")),
+        Some(id) if !valid_id(id) => Err(Invalid::new(
+            Rule::Id,
+            format!("id {id:?} is not a record id"),
+        )),
         _ => Ok(()),
     }
 }
 
-pub(crate) fn check_record(r: &Record) -> Result<(), String> {
+pub(crate) fn check_record(r: &Record) -> Result<(), Invalid> {
     check_id(&r.id)?;
     if r.state == State::Clear {
         if r.kind.is_some()
@@ -164,7 +258,7 @@ pub(crate) fn check_record(r: &Record) -> Result<(), String> {
             || r.title.is_some()
             || r.msg.is_some()
         {
-            return Err("clear takes only an id".into());
+            return Err(Invalid::new(Rule::Clear, "clear takes only an id"));
         }
         return Ok(());
     }
@@ -172,31 +266,45 @@ pub(crate) fn check_record(r: &Record) -> Result<(), String> {
     let active = matches!(r.state, State::Working | State::Blocked);
     if let Some(p) = r.progress {
         if !active {
-            return Err(format!(
-                "progress goes with working or blocked, not {}",
-                r.state.as_str()
+            return Err(Invalid::new(
+                Rule::Progress,
+                format!(
+                    "progress goes with working or blocked, not {}",
+                    r.state.as_str()
+                ),
             ));
         }
         if !(0..=100).contains(&p) {
-            return Err(format!("progress {p} is outside 0 to 100"));
+            return Err(Invalid::new(
+                Rule::Progress,
+                format!("progress {p} is outside 0 to 100"),
+            ));
         }
     }
     match (r.done, r.total) {
-        (Some(_), None) | (None, Some(_)) => return Err("done and total go together".into()),
+        (Some(_), None) | (None, Some(_)) => {
+            return Err(Invalid::new(Rule::Count, "done and total go together"))
+        }
         (Some(done), Some(total)) => {
             if !active {
-                return Err(format!(
-                    "done and total go with working or blocked, not {}",
-                    r.state.as_str()
+                return Err(Invalid::new(
+                    Rule::Count,
+                    format!(
+                        "done and total go with working or blocked, not {}",
+                        r.state.as_str()
+                    ),
                 ));
             }
             if total <= 0 || done < 0 || done > total {
-                return Err(format!("done {done} of total {total} is out of range"));
+                return Err(Invalid::new(
+                    Rule::Count,
+                    format!("done {done} of total {total} is out of range"),
+                ));
             }
         }
         (None, None) => {
             if r.unit.is_some() {
-                return Err("unit goes with done and total".into());
+                return Err(Invalid::new(Rule::Count, "unit goes with done and total"));
             }
         }
     }
@@ -204,47 +312,65 @@ pub(crate) fn check_record(r: &Record) -> Result<(), String> {
         || !opt_text_ok(&r.msg, MAX_MSG)
         || !opt_text_ok(&r.unit, MAX_UNIT)
     {
-        return Err("title, msg or unit is over its limit or holds control characters".into());
+        return Err(Invalid::new(
+            Rule::Text,
+            "title, msg or unit is over its limit or holds control characters",
+        ));
     }
     Ok(())
 }
 
-pub(crate) fn check_link(l: &Link) -> Result<(), String> {
+pub(crate) fn check_link(l: &Link) -> Result<(), Invalid> {
     check_id(&l.id)?;
     if let Some(rel) = &l.rel {
         if !valid_rel(rel) {
-            return Err(format!("rel {rel:?} is outside [a-z0-9_-]{{1,32}}"));
+            return Err(Invalid::new(
+                Rule::Rel,
+                format!("rel {rel:?} is outside [a-z0-9_-]{{1,32}}"),
+            ));
         }
     }
     if l.label.is_empty() || !text_ok(&l.label, MAX_TITLE, false) {
-        return Err("label is missing, over its limit or holds control characters".into());
+        return Err(Invalid::new(
+            Rule::Text,
+            "label is missing, over its limit or holds control characters",
+        ));
     }
     if !valid_url(&l.url) {
-        return Err("url is not an absolute http or https URL".into());
+        return Err(Invalid::new(
+            Rule::Url,
+            "url is not an absolute http or https URL",
+        ));
     }
     Ok(())
 }
 
-pub(crate) fn check_action(a: &Action) -> Result<(), String> {
+pub(crate) fn check_action(a: &Action) -> Result<(), Invalid> {
     check_id(&a.id)?;
     if a.label.is_empty() || !text_ok(&a.label, MAX_TITLE, false) {
-        return Err("label is missing, over its limit or holds control characters".into());
+        return Err(Invalid::new(
+            Rule::Text,
+            "label is missing, over its limit or holds control characters",
+        ));
     }
     match (&a.command, &a.url) {
-        (None, None) => return Err("an action needs a command or a url".into()),
+        (None, None) => return Err(Invalid::new(Rule::Command, "an action needs a command or a url")),
         (Some(c), _) if !command_ok(c, MAX_COMMAND) => {
-            return Err("command is not one line within its limit, or holds control, bidirectional or invisible characters".into())
+            return Err(Invalid::new(Rule::Command, "command is not one line within its limit, or holds control, bidirectional or invisible characters"))
         }
-        (_, Some(u)) if !valid_url(u) => return Err("url is not an absolute http or https URL".into()),
+        (_, Some(u)) if !valid_url(u) => return Err(Invalid::new(Rule::Url, "url is not an absolute http or https URL")),
         _ => {}
     }
     Ok(())
 }
 
-pub(crate) fn check_note(n: &Note) -> Result<(), String> {
+pub(crate) fn check_note(n: &Note) -> Result<(), Invalid> {
     check_id(&n.id)?;
     if n.msg.is_empty() || !text_ok(&n.msg, MAX_MSG, false) {
-        return Err("msg is missing, over its limit or holds control characters".into());
+        return Err(Invalid::new(
+            Rule::Text,
+            "msg is missing, over its limit or holds control characters",
+        ));
     }
     if !n
         .detail
@@ -252,71 +378,101 @@ pub(crate) fn check_note(n: &Note) -> Result<(), String> {
         .is_none_or(|d| text_ok(d, MAX_DETAIL, true))
         || !opt_text_ok(&n.file, MAX_FILE)
     {
-        return Err("detail or file is over its limit or holds control characters".into());
+        return Err(Invalid::new(
+            Rule::Text,
+            "detail or file is over its limit or holds control characters",
+        ));
     }
     if n.line.is_some_and(|l| l < 1) {
-        return Err("line is below 1".into());
+        return Err(Invalid::new(Rule::Line, "line is below 1"));
     }
     Ok(())
 }
 
 /// The rule records and ends share: a kind goes with blocked only. (An
 /// unknown kind never reaches here: the reader refuses it while parsing.)
-pub(crate) fn check_kind(state: State, kind: Option<Kind>) -> Result<(), String> {
+pub(crate) fn check_kind(state: State, kind: Option<Kind>) -> Result<(), Invalid> {
     match kind {
-        Some(_) if state != State::Blocked => {
-            Err(format!("kind goes with blocked, not {}", state.as_str()))
-        }
+        Some(_) if state != State::Blocked => Err(Invalid::new(
+            Rule::Kind,
+            format!("kind goes with blocked, not {}", state.as_str()),
+        )),
         _ => Ok(()),
     }
 }
 
-pub(crate) fn check_end(e: &End) -> Result<(), String> {
+pub(crate) fn check_end(e: &End) -> Result<(), Invalid> {
     if !matches!(
         e.state,
         State::Done | State::Error | State::Idle | State::Blocked
     ) {
-        return Err(format!(
-            "end state {:?} is not done, error, idle or blocked",
-            e.state.as_str()
+        return Err(Invalid::new(
+            Rule::State,
+            format!(
+                "end state {:?} is not done, error, idle or blocked",
+                e.state.as_str()
+            ),
         ));
     }
     check_kind(e.state, e.kind)?;
     if let Some(x) = &e.expires {
         if e.state != State::Blocked {
-            return Err(format!(
-                "expires goes with blocked, not {}",
-                e.state.as_str()
+            return Err(Invalid::new(
+                Rule::Expires,
+                format!("expires goes with blocked, not {}", e.state.as_str()),
             ));
         }
         if chrono::DateTime::parse_from_rfc3339(x).is_err() {
-            return Err(format!("expires {x:?} is not an RFC 3339 time"));
+            return Err(Invalid::new(
+                Rule::Expires,
+                format!("expires {x:?} is not an RFC 3339 time"),
+            ));
         }
     }
     if e.msg.is_empty() || !text_ok(&e.msg, MAX_MSG, false) {
-        return Err("msg is missing, over its limit or holds control characters".into());
+        return Err(Invalid::new(
+            Rule::Text,
+            "msg is missing, over its limit or holds control characters",
+        ));
     }
     check_outcome(&e.outcome)
 }
 
-pub(crate) fn check_outcome(o: &BTreeMap<String, Value>) -> Result<(), String> {
+pub(crate) fn check_outcome(o: &BTreeMap<String, Value>) -> Result<(), Invalid> {
     if o.len() > MAX_OUTCOME {
-        return Err(format!("outcome has {} keys, over {MAX_OUTCOME}", o.len()));
+        return Err(Invalid::new(
+            Rule::Outcome,
+            format!("outcome has {} keys, over {MAX_OUTCOME}", o.len()),
+        ));
     }
     for (k, v) in o {
         if !valid_outcome_key(k) {
-            return Err(format!("outcome key {k:?} is outside [a-z0-9_]{{1,32}}"));
+            return Err(Invalid::new(
+                Rule::Outcome,
+                format!("outcome key {k:?} is outside [a-z0-9_]{{1,32}}"),
+            ));
         }
         match v {
             Value::String(s) if !text_ok(s, MAX_SCALAR, false) => {
-                return Err(format!(
-                    "outcome {k} is over {MAX_SCALAR} bytes or holds control characters"
+                return Err(Invalid::new(
+                    Rule::Outcome,
+                    format!("outcome {k} is over {MAX_SCALAR} bytes or holds control characters"),
                 ))
             }
             Value::String(_) | Value::Bool(_) => {}
             Value::Number(n) if n.as_f64().is_some_and(f64::is_finite) => {}
-            Value::Number(_) => return Err(format!("outcome {k} is not a finite number")),
-            _ => return Err(format!("outcome {k} is not a string, number or boolean")),
+            Value::Number(_) => {
+                return Err(Invalid::new(
+                    Rule::Outcome,
+                    format!("outcome {k} is not a finite number"),
+                ))
+            }
+            _ => {
+                return Err(Invalid::new(
+                    Rule::Outcome,
+                    format!("outcome {k} is not a string, number or boolean"),
+                ))
+            }
         }
     }
     Ok(())

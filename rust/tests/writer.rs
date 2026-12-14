@@ -39,9 +39,9 @@ fn options(vars: &[(&str, &str)]) -> Options {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
     let mut o = Options::new("shipit");
-    o.getenv = Box::new(move |k| vars.get(k).cloned());
+    o = o.with_env(move |k| vars.get(k).cloned());
     let t = Mutex::new(Utc.with_ymd_and_hms(2026, 12, 14, 15, 2, 3).unwrap());
-    o.now = Box::new(move || {
+    o = o.with_clock(move || {
         let mut t = t.lock().unwrap();
         *t += chrono::Duration::seconds(1);
         *t
@@ -413,8 +413,8 @@ fn fixed_clock(vars: &[(&str, &str)]) -> (Options, Arc<Mutex<chrono::DateTime<Ut
     let mut o = options(vars);
     let clock = Arc::new(Mutex::new(at(15, 0)));
     let c = Arc::clone(&clock);
-    o.now = Box::new(move || *c.lock().unwrap());
-    o.after_func = Box::new(|_, _| Box::new(|| {}));
+    o = o.with_clock(move || *c.lock().unwrap());
+    o = o.with_timer(|_, _| Some(Box::new(|| {})));
     (o, clock)
 }
 
@@ -821,25 +821,25 @@ struct FakeTimer {
     stops: usize,
 }
 
-fn fake_timer(o: &mut Options) -> Arc<Mutex<FakeTimer>> {
+fn fake_timer(o: Options) -> (Options, Arc<Mutex<FakeTimer>>) {
     let timer: Arc<Mutex<FakeTimer>> = Arc::default();
     let t = Arc::clone(&timer);
-    o.after_func = Box::new(move |d, f| {
+    let o = o.with_timer(move |d, f| {
         let mut fake = t.lock().unwrap();
         fake.delays.push(d);
         fake.fires.push(Some(f));
         let t = Arc::clone(&t);
-        Box::new(move || t.lock().unwrap().stops += 1)
+        Some(Box::new(move || t.lock().unwrap().stops += 1))
     });
-    timer
+    (o, timer)
 }
 
 #[test]
 fn a_held_report_is_written_without_another_call() {
     let d = Dir::new("heldflush");
     let dv = dir_var(&d);
-    let (mut o, clock) = fixed_clock(&[(ENV_DIR, &dv)]);
-    let timer = fake_timer(&mut o);
+    let (o, clock) = fixed_clock(&[(ENV_DIR, &dv)]);
+    let (o, timer) = fake_timer(o);
     let run = Run::start(o).unwrap();
     let advance = |ms: i64| *clock.lock().unwrap() += chrono::Duration::milliseconds(ms);
     let fire = |i: usize| {
@@ -1080,4 +1080,113 @@ fn truncation_messages_match_the_go_package() {
         msg(LineKind::Note, Cause::Shortened { dropped: vec![] }),
         "statusfeed: note line over 8192 bytes; shortened it"
     );
+}
+
+#[test]
+fn a_timer_that_cannot_start_is_tried_again() {
+    let d = Dir::new("timerretry");
+    let dv = dir_var(&d);
+    let (o, clock) = fixed_clock(&[(ENV_DIR, &dv)]);
+    let calls = Arc::new(Mutex::new(0));
+    let armed: Arc<Mutex<Vec<Task>>> = Arc::default();
+    let (c, a) = (Arc::clone(&calls), Arc::clone(&armed));
+    let o = o.with_timer(move |_, task| {
+        let mut n = c.lock().unwrap();
+        *n += 1;
+        if *n == 1 {
+            return None; // as when no thread can start
+        }
+        a.lock().unwrap().push(task);
+        Some(Box::new(|| {}))
+    });
+    let run = Run::start(o).unwrap();
+    let advance = |ms| *clock.lock().unwrap() += chrono::Duration::milliseconds(ms);
+    let report = |msg: &str| {
+        run.status(Record::new(State::Working).id("api").msg(msg))
+            .unwrap()
+    };
+    report("one");
+    advance(200);
+    report("two"); // held; the timer cannot start
+    assert_eq!(*calls.lock().unwrap(), 1);
+    advance(200);
+    report("three"); // held again; the timer is tried again
+    assert_eq!(*calls.lock().unwrap(), 2, "a failed timer is not left set");
+    advance(600);
+    let fire = armed.lock().unwrap().pop().expect("the second try started");
+    fire();
+    let feed = read_file(d.one()).unwrap();
+    assert_eq!(feed.records[0].msg.as_deref(), Some("three"));
+    run.end(End::new(0, State::Done, "ok")).unwrap();
+}
+
+#[test]
+fn invalid_input_names_the_rule_it_broke() {
+    let run = Run::start(options(&[])).unwrap();
+    let rule = |r: Result<(), Error>| match r {
+        Err(Error::Invalid(e)) => (e.rule(), Error::Invalid(e).to_string()),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        rule(run.status(Record::new(State::Done).progress(5))),
+        (
+            Rule::Progress,
+            "statusfeed: progress goes with working or blocked, not done".into()
+        )
+    );
+    assert_eq!(
+        rule(run.link(Link::new("Run", "ftp://example.com"))).0,
+        Rule::Url
+    );
+    assert_eq!(
+        rule(run.status(Record::new(State::Working).id("a//b"))).0,
+        Rule::Id
+    );
+    assert_eq!(
+        rule(run.end(End::new(0, State::Done, "ok").expires(Utc::now()))).0,
+        Rule::Expires
+    );
+    let Err(Error::Invalid(e)) = Run::start(Options::new("bad app")) else {
+        panic!("an app name with a space is refused")
+    };
+    assert_eq!(e.rule(), Rule::App);
+    let mut report = osc7501::Report::new(osc7501::State::Working);
+    report.progress = Some(140);
+    let e = osc7501::encode(&report).unwrap_err();
+    assert_eq!(
+        (e.rule(), e.to_string()),
+        (
+            Rule::Progress,
+            "osc7501: progress 140 is outside 0 to 100".into()
+        )
+    );
+    let _: &dyn std::error::Error = &e;
+}
+
+#[test]
+fn a_read_failure_keeps_its_io_error() {
+    let d = Dir::new("readerr");
+    let e = read_file(d.0.join("missing.jsonl")).unwrap_err();
+    assert!(matches!(e, ReadError::Io(_)), "{e:?}");
+    assert!(
+        e.to_string().starts_with("reading the feed failed: "),
+        "{e}"
+    );
+    let source = std::error::Error::source(&e).expect("the I/O error is its source");
+    let io = source.downcast_ref::<std::io::Error>().unwrap();
+    assert_eq!(io.kind(), std::io::ErrorKind::NotFound);
+}
+
+#[test]
+fn percent_holds_counts_near_the_i64_limit() {
+    assert_eq!(percent(i64::MAX - 1, i64::MAX), Some(99));
+    assert_eq!(percent(i64::MAX, i64::MAX), Some(100));
+    assert_eq!(percent(i64::MAX / 2, i64::MAX), Some(49));
+    assert_eq!(percent(1, 0), None);
+    let sink = Sink::default();
+    let run = Run::start(options(&[]).terminal(sink.clone())).unwrap();
+    run.status(Record::new(State::Working).count(i64::MAX / 4, i64::MAX, "bytes"))
+        .unwrap();
+    let got = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+    assert!(got.contains(":progress=24:"), "{got}");
 }

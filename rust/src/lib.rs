@@ -33,6 +33,7 @@ mod writer;
 pub use alive::alive;
 pub use host::Here;
 pub use reader::{read, read_file, Condition, Feed, Problem, ReadError};
+pub use rules::{Invalid, Rule};
 pub use writer::{Cause, Countable, Error, LineKind, Options, Run, Task, TruncatedError};
 
 /// The feed format version this crate writes and reads.
@@ -436,5 +437,6 @@ impl End {
 /// `done` out of `total` as a whole percentage, or `None` when `total` is not
 /// positive.
 pub fn percent(done: i64, total: i64) -> Option<i64> {
-    (total > 0).then(|| (done * 100 / total).clamp(0, 100))
+    // In i128, done * 100 cannot overflow for any i64 done.
+    (total > 0).then(|| (i128::from(done) * 100 / i128::from(total)).clamp(0, 100) as i64)
 }

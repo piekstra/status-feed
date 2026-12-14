@@ -19,12 +19,15 @@ use crate::*;
 
 type Getenv = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 type Now = Box<dyn Fn() -> DateTime<Utc> + Send + Sync>;
-type AfterFunc = Box<dyn Fn(Duration, Task) -> Task + Send + Sync>;
+type AfterFunc = Box<dyn Fn(Duration, Task) -> Option<Task> + Send + Sync>;
 
-/// Work to run once: what [`Options::after_func`] is given and returns.
+/// Work to run once, as the timer [`Options::with_timer`] installs is given
+/// and returns it.
+#[doc(hidden)]
 pub type Task = Box<dyn FnOnce() + Send>;
 
 /// Describes a run.
+#[non_exhaustive]
 pub struct Options {
     /// The program as installed, such as "terraform". Required.
     pub app: String,
@@ -36,17 +39,9 @@ pub struct Options {
     /// when it is a terminal, `TERM` is not "dumb", and the program is not
     /// printing machine-readable output.
     pub terminal: Option<Box<dyn Write + Send>>,
-    /// Replaces `std::env::var`, for tests.
-    pub getenv: Getenv,
-    /// Replaces `Utc::now`, for tests.
-    pub now: Now,
-    /// Replaces the timer that writes held reports, for tests: it runs the
-    /// task after the duration, on another thread and not before it
-    /// returns, and returns a task that stops it. The run calls it with its
-    /// state locked and calls the stop task with nothing locked; the
-    /// scheduled task locks the run, so neither closure may run the task
-    /// itself or wait for it. Both may be called from any thread.
-    pub after_func: AfterFunc,
+    pub(crate) getenv: Getenv,
+    pub(crate) now: Now,
+    pub(crate) after_func: AfterFunc,
 }
 
 impl Options {
@@ -73,15 +68,46 @@ impl Options {
         self.terminal = Some(Box::new(w));
         self
     }
+
+    /// Replaces `std::env::var`, for tests.
+    #[doc(hidden)]
+    pub fn with_env(mut self, f: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
+        self.getenv = Box::new(f);
+        self
+    }
+
+    /// Replaces `Utc::now`, for tests.
+    #[doc(hidden)]
+    pub fn with_clock(mut self, f: impl Fn() -> DateTime<Utc> + Send + Sync + 'static) -> Self {
+        self.now = Box::new(f);
+        self
+    }
+
+    /// Replaces the timer that writes held reports, for tests: it runs the
+    /// task after the duration, on another thread and not before it
+    /// returns, and returns a task that stops it, or `None` when it could
+    /// not start, so the next held report tries again. The run calls it with
+    /// its state locked and calls the stop task with nothing locked; the
+    /// scheduled task locks the run, so neither closure may run the task
+    /// itself or wait for it. Both may be called from any thread.
+    #[doc(hidden)]
+    pub fn with_timer(
+        mut self,
+        f: impl Fn(Duration, Task) -> Option<Task> + Send + Sync + 'static,
+    ) -> Self {
+        self.after_func = Box::new(f);
+        self
+    }
 }
 
 /// A method's error: input no feed may hold (nothing was written), or a
 /// line that had to be shortened or skipped. [`Run::err`] also reports a
 /// write that failed, which ended the feed: methods never return that one,
 /// since a failed feed must not stop the program.
+#[non_exhaustive]
 #[derive(Debug, Clone)]
 pub enum Error {
-    Invalid(String),
+    Invalid(Invalid),
     Truncated(TruncatedError),
     Io(Arc<std::io::Error>),
 }
@@ -106,6 +132,7 @@ impl std::error::Error for Error {
 }
 
 /// A line's type, as its `type` key names it.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LineKind {
     Run,
@@ -136,6 +163,7 @@ impl fmt::Display for LineKind {
 }
 
 /// What a run keeps at most of, so a reader never stops short of it.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Countable {
     /// Records at once: [`MAX_RECORDS`].
@@ -176,6 +204,7 @@ impl fmt::Display for Countable {
 }
 
 /// Why a line was shortened or skipped.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cause {
     /// Written shorter to fit [`MAX_LINE`]: a note's detail was cut, or an
@@ -284,9 +313,9 @@ impl Run {
     /// no run may have.
     pub fn start(o: Options) -> Result<Run, Error> {
         if !osc7501::valid_name(&o.app) {
-            return Err(Error::Invalid(format!(
-                "app {:?} is outside [A-Za-z0-9_.+-]{{1,32}}",
-                o.app
+            return Err(Error::Invalid(Invalid::new(
+                Rule::App,
+                format!("app {:?} is outside [A-Za-z0-9_.+-]{{1,32}}", o.app),
             )));
         }
         let start = (o.now)();
@@ -553,7 +582,9 @@ fn arm_flush(s: &Arc<Shared>, inner: &mut Inner, at: DateTime<Utc>) {
         return;
     };
     let weak = Arc::downgrade(s);
-    inner.stop_flush = Some((s.after_func)(due, Box::new(move || flush_held(&weak))));
+    // A timer that could not start leaves none set, so the next held report
+    // tries again.
+    inner.stop_flush = (s.after_func)(due, Box::new(move || flush_held(&weak)));
 }
 
 /// What the timer runs: writes the held reports that are due, and rearms for
@@ -572,8 +603,9 @@ fn flush_held(weak: &Weak<Shared>) {
     arm_flush(&s, &mut inner, now);
 }
 
-/// The default timer: a thread that runs `f` after `d` unless stopped first.
-fn after(d: Duration, f: Task) -> Task {
+/// The default timer: a thread that runs `f` after `d` unless stopped first,
+/// or `None` when no thread could start.
+fn after(d: Duration, f: Task) -> Option<Task> {
     let stopped = Arc::new(AtomicBool::new(false));
     let seen = Arc::clone(&stopped);
     let spawned = std::thread::Builder::new()
@@ -589,17 +621,11 @@ fn after(d: Duration, f: Task) -> Task {
                 std::thread::park_timeout(left);
             }
         });
-    match spawned {
-        Ok(h) => {
-            let t = h.thread().clone();
-            Box::new(move || {
-                stopped.store(true, Ordering::Release);
-                t.unpark();
-            })
-        }
-        // A held report then goes in with the next call or the end.
-        Err(_) => Box::new(|| {}),
-    }
+    let t = spawned.ok()?.thread().clone();
+    Some(Box::new(move || {
+        stopped.store(true, Ordering::Release);
+        t.unpark();
+    }))
 }
 
 impl Inner {
@@ -962,14 +988,16 @@ mod tests {
         let _stop = after(
             Duration::from_millis(10),
             Box::new(move || tx.send(()).unwrap()),
-        );
+        )
+        .expect("a thread starts");
         rx.recv_timeout(Duration::from_secs(2))
             .expect("the task ran");
         let (tx, rx) = std::sync::mpsc::channel::<()>();
         let stop = after(
             Duration::from_secs(60),
             Box::new(move || tx.send(()).unwrap()),
-        );
+        )
+        .expect("a thread starts");
         stop();
         // A stopped timer drops its task unrun, which closes the channel.
         assert_eq!(

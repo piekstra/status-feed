@@ -48,6 +48,7 @@ pub struct Feed {
 }
 
 /// Why a feed could not be read.
+#[non_exhaustive]
 #[derive(Debug)]
 pub enum ReadError {
     /// The file is not a feed a host reads: its first line is not a valid run
@@ -64,15 +65,23 @@ impl fmt::Display for ReadError {
         match self {
             ReadError::NotFeed(why) => write!(f, "not a status feed: {why}"),
             ReadError::Refused(why) => write!(f, "refused to open: {why}"),
-            ReadError::Io(e) => write!(f, "{e}"),
+            ReadError::Io(e) => write!(f, "reading the feed failed: {e}"),
         }
     }
 }
 
-impl std::error::Error for ReadError {}
+impl std::error::Error for ReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            ReadError::Io(e) => Some(e),
+            _ => None,
+        }
+    }
+}
 
 /// Whether a run ended, is running, stopped without a report, or cannot be
 /// checked here.
+#[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Condition {
@@ -364,7 +373,7 @@ impl State_ {
                 origin: get_str_map(&m, "origin")?,
                 t,
             };
-            check_run(&run)?;
+            check_run(&run).map_err(|e| e.to_string())?;
             self.run = Some(run);
             return Ok(at);
         }
@@ -395,7 +404,7 @@ impl State_ {
                     msg: get_str(&m, "msg")?,
                     t,
                 };
-                check_record(&r)?;
+                check_record(&r).map_err(|e| e.to_string())?;
                 let key = r.id.clone().unwrap_or_default();
                 if r.state == State::Clear {
                     self.clear(&key);
@@ -413,7 +422,7 @@ impl State_ {
                     url: get_str(&m, "url")?.unwrap_or_default(),
                     t,
                 };
-                check_link(&l)?;
+                check_link(&l).map_err(|e| e.to_string())?;
                 let same = |old: &Link| {
                     old.id == l.id
                         && if l.rel.is_some() {
@@ -436,7 +445,7 @@ impl State_ {
                     url: get_str(&m, "url")?,
                     t,
                 };
-                check_action(&a)?;
+                check_action(&a).map_err(|e| e.to_string())?;
                 match self.actions.iter().position(|old| old.id == a.id) {
                     Some(i) => self.actions[i] = a,
                     None if self.actions.len() == MAX_ACTIONS => self.truncated = true,
@@ -456,7 +465,7 @@ impl State_ {
                     line: get_int(&m, "line")?,
                     t,
                 };
-                check_note(&nt)?;
+                check_note(&nt).map_err(|e| e.to_string())?;
                 if self.notes.len() == MAX_NOTES {
                     self.truncated = true;
                 } else {
@@ -484,7 +493,7 @@ impl State_ {
                     outcome: get_map(&m, "outcome")?,
                     t,
                 };
-                check_end(&e)?;
+                check_end(&e).map_err(|e| e.to_string())?;
                 self.end = Some(e);
             }
             _ => {} // a type a later minor version added

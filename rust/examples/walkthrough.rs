@@ -45,7 +45,7 @@ fn main() {
     let mut o = Options::new("walkthrough")
         .title("show the crate end to end")
         .terminal(term.clone());
-    o.getenv = Box::new(move |k| (k == ENV_DIR).then(|| dir_var.clone()));
+    o = o.with_env(move |k| (k == ENV_DIR).then(|| dir_var.clone()));
     let run = Run::start(o).unwrap();
     let path = dir.join(format!("{}.jsonl", run.id().unwrap()));
     let here = || Here::this_host(Utc::now());
