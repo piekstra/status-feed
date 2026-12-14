@@ -1,0 +1,113 @@
+{
+  "run": {
+    "feed": "1.0",
+    "run": "20261214T150203Z-shipit-48211-a1b2",
+    "app": "shipit",
+    "version": "1.42.0",
+    "title": "release api 2.4.1 to production",
+    "pid": 48211,
+    "t": "2026-12-14T15:02:03.120Z"
+  },
+  "records": [
+    {
+      "state": "working",
+      "msg": "Unknown keys are ignored",
+      "t": "2026-12-14T15:05:00.000Z"
+    }
+  ],
+  "links": [],
+  "actions": [],
+  "notes": [],
+  "end": {
+    "exit": 1,
+    "state": "error",
+    "msg": "api failed its error check",
+    "outcome": {
+      "verdict": "investigate"
+    },
+    "t": "2026-12-14T15:06:00.000Z"
+  },
+  "ignored": [
+    {
+      "line": 2,
+      "reason": "not a JSON object"
+    },
+    {
+      "line": 3,
+      "reason": "no type or no t"
+    },
+    {
+      "line": 4,
+      "reason": "t \"yesterday\" is not an RFC 3339 time"
+    },
+    {
+      "line": 5,
+      "reason": "id \"a//b\" is not a record id"
+    },
+    {
+      "line": 6,
+      "reason": "kind goes with blocked, not working"
+    },
+    {
+      "line": 7,
+      "reason": "progress 140 is outside 0 to 100"
+    },
+    {
+      "line": 8,
+      "reason": "progress goes with working or blocked, not done"
+    },
+    {
+      "line": 9,
+      "reason": "done 6 of total 5 is out of range"
+    },
+    {
+      "line": 10,
+      "reason": "done and total go together"
+    },
+    {
+      "line": 11,
+      "reason": "title, msg or unit is not one line within its limit"
+    },
+    {
+      "line": 12,
+      "reason": "clear takes only an id"
+    },
+    {
+      "line": 13,
+      "reason": "unknown state \"paused\""
+    },
+    {
+      "line": 14,
+      "reason": "url is not an absolute http or https URL"
+    },
+    {
+      "line": 15,
+      "reason": "label is missing or not one line within its limit"
+    },
+    {
+      "line": 16,
+      "reason": "an action needs a command or a url"
+    },
+    {
+      "line": 17,
+      "reason": "unknown level \"debug\""
+    },
+    {
+      "line": 20,
+      "reason": "a feed has one run line"
+    },
+    {
+      "line": 21,
+      "reason": "progress has the wrong JSON type, want int"
+    },
+    {
+      "line": 22,
+      "reason": "end has no exit"
+    },
+    {
+      "line": 24,
+      "reason": "a line after the end"
+    }
+  ],
+  "partial": true
+}

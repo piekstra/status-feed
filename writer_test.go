@@ -1,0 +1,255 @@
+package statusfeed
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func env(vars map[string]string) func(string) string {
+	return func(k string) string { return vars[k] }
+}
+
+func clock() func() time.Time {
+	t := time.Date(2026, 12, 14, 15, 2, 3, 120e6, time.UTC)
+	return func() time.Time { t = t.Add(time.Second); return t }
+}
+
+func one(t *testing.T, dir string) string {
+	t.Helper()
+	files, _ := filepath.Glob(filepath.Join(dir, "*.jsonl"))
+	if len(files) != 1 {
+		t.Fatalf("want one feed file, got %v", files)
+	}
+	return files[0]
+}
+
+func TestNoFeedWithoutDirectory(t *testing.T) {
+	for name, dir := range map[string]string{"unset": "", "relative": "feeds", "missing": "/nonexistent/feeds"} {
+		t.Run(name, func(t *testing.T) {
+			r, err := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir}), NoParentEnv: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if r.Enabled() || r.ID() != "" {
+				t.Fatal("a run with no directory writes no feed")
+			}
+			if err := r.Status(Record{State: Working, Msg: "still checks input"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.Status(Record{State: Working, Kind: Permission}); err == nil {
+				t.Fatal("invalid input is refused with or without a feed")
+			}
+			if err := r.End(End{State: Done, Msg: "ok"}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestWritesAFeedAReaderAccepts(t *testing.T) {
+	dir := t.TempDir()
+	r, err := Start(Options{
+		App: "shipit", Version: "1.42.0", Title: "release api 2.4.1 to production",
+		Getenv: env(map[string]string{
+			EnvDir:                   dir,
+			EnvParent:                "20261214T150101Z-release_sh-48100-0f0f",
+			"CLAUDE_CODE_SESSION_ID": "00000000-0000-4000-8000-000000000001",
+			"HOME":                   "/Users/someone",
+		}),
+		Now: clock(), NoParentEnv: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	done, total := 3, 5
+	must(r.Status(Record{ID: "api", State: Working, Title: "API", Msg: "Dispatching\nthe\tworkflow"}))
+	must(r.Status(Record{ID: "api/gate", State: Blocked, Kind: Permission, Title: "Gate", Msg: "Waits on approval"}))
+	must(r.Action(Action{ID: "api/gate", Label: "Approve", Command: "shipit approve  11f72f"}))
+	must(r.Link(Link{ID: "api", Rel: "run", Label: "Deploy workflow run", URL: "https://example.com/runs/9123"}))
+	must(r.Status(Record{ID: "api/infra", State: Working, Done: &done, Total: &total, Unit: "tasks"}))
+	must(r.Note(Note{ID: "api", Level: Warn, Msg: "Little traffic", Detail: "line one\nline two", File: "deploy.yaml", Line: 12}))
+	must(r.End(End{Exit: 0, State: Done, Msg: "api serves 2.4.1", Outcome: map[string]any{"verdict": "serving", "tasks": 5}}))
+	must(r.Status(Record{State: Working, Msg: "after the end"}))
+
+	path := one(t, dir)
+	if filepath.Base(path) != r.id+".jsonl" {
+		t.Errorf("file %s is not named after run %s", path, r.id)
+	}
+	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, want 0600", st.Mode().Perm())
+	}
+	feed, err := ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(feed.Ignored) != 0 || feed.Partial {
+		t.Fatalf("the reader ignored lines the writer wrote: %+v", feed.Ignored)
+	}
+	if feed.Run.Feed != Version || feed.Run.PID != os.Getpid() || feed.Run.Parent != "20261214T150101Z-release_sh-48100-0f0f" {
+		t.Errorf("run line %+v", feed.Run)
+	}
+	if len(feed.Run.Origin) != 1 || feed.Run.Origin["CLAUDE_CODE_SESSION_ID"] != "00000000-0000-4000-8000-000000000001" {
+		t.Errorf("origin %v keeps only the listed variables", feed.Run.Origin)
+	}
+	if got := feed.Records[0].Msg; got != "Dispatching the workflow" {
+		t.Errorf("msg %q, want control characters cleaned", got)
+	}
+	if got := feed.Actions[0].Command; got != "shipit approve  11f72f" {
+		t.Errorf("command %q, want it exactly as given", got)
+	}
+	if feed.End == nil || feed.End.Outcome["verdict"] != "serving" {
+		t.Errorf("end %+v", feed.End)
+	}
+	if feed.Notes[0].Detail != "line one\nline two" {
+		t.Errorf("detail %q keeps its line feed", feed.Notes[0].Detail)
+	}
+	data, _ := os.ReadFile(path)
+	if !bytes.HasPrefix(data, []byte(`{"type":"run","feed":"1.0",`)) {
+		t.Errorf("the type leads each line: %s", data[:40])
+	}
+	if strings.Contains(string(data), "after the end") {
+		t.Error("nothing is written after the end")
+	}
+}
+
+func TestSetsParentForChildren(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv(EnvDir, dir)
+	t.Setenv(EnvParent, "")
+	r, err := Start(Options{App: "shipit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv(EnvParent); got != r.ID() {
+		t.Errorf("%s=%q, want the run id %q", EnvParent, got, r.ID())
+	}
+	child := r.ChildEnv([]string{"A=1", EnvParent + "=old"})
+	if strings.Join(child, " ") != "A=1 "+EnvParent+"="+r.ID() {
+		t.Errorf("ChildEnv %v", child)
+	}
+	r.End(End{State: Done, Msg: "ok"})
+}
+
+func TestRefusesInvalidInput(t *testing.T) {
+	if _, err := Start(Options{App: "ship it"}); err == nil {
+		t.Error("an app with a space is refused")
+	}
+	r, _ := Start(Options{App: "shipit", Getenv: env(nil)})
+	p := 140
+	cases := map[string]error{
+		"kind without blocked": r.Status(Record{State: Working, Kind: Auth}),
+		"progress over 100":    r.Status(Record{State: Working, Progress: &p}),
+		"bad id":               r.Status(Record{ID: "a//b", State: Working}),
+		"clear with text":      r.Status(Record{State: Clear, Msg: "bye"}),
+		"ftp link":             r.Link(Link{Label: "x", URL: "ftp://example.com"}),
+		"action with nothing":  r.Action(Action{Label: "Approve"}),
+		"two-line command":     r.Action(Action{Label: "Approve", Command: "a\nb"}),
+		"unknown level":        r.Note(Note{Level: "debug", Msg: "x"}),
+		"end state working":    r.End(End{State: Working, Msg: "x"}),
+		"bad outcome key":      r.End(End{State: Done, Msg: "x", Outcome: map[string]any{"Verdict": "ok"}}),
+	}
+	for name, err := range cases {
+		if err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+}
+
+func TestKeepsLinesWithinTheLimit(t *testing.T) {
+	dir := t.TempDir()
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir}), NoParentEnv: true})
+	quotes := strings.Repeat(`"\`, MaxDetail/2)
+	r.Note(Note{Level: Fatal, Msg: strings.Repeat("é", MaxMsg), Detail: quotes, File: strings.Repeat("f", 2000)})
+	r.End(End{State: Done, Msg: "ok"})
+	feed, err := ReadFile(one(t, dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(feed.Notes) != 1 || len(feed.Ignored) != 0 {
+		t.Fatalf("notes %d, ignored %+v", len(feed.Notes), feed.Ignored)
+	}
+	n := feed.Notes[0]
+	if len(n.Msg) > MaxMsg || !strings.HasSuffix(n.Msg, "…") || len(n.File) > MaxFile {
+		t.Errorf("msg %d bytes, file %d bytes", len(n.Msg), len(n.File))
+	}
+}
+
+func TestAFailedWriteEndsTheFeedQuietly(t *testing.T) {
+	dir := t.TempDir()
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir}), NoParentEnv: true})
+	r.f.Close()
+	if err := r.Status(Record{State: Working}); err != nil {
+		t.Fatalf("a write failure is not the caller's error: %v", err)
+	}
+	if r.Err() == nil || r.Enabled() {
+		t.Error("the feed ends and keeps the error")
+	}
+	if err := r.End(End{State: Done, Msg: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMirrorsTheRootToTheTerminal(t *testing.T) {
+	var term bytes.Buffer
+	r, _ := Start(Options{App: "shipit", Terminal: &term, Getenv: env(nil)})
+	done, total := 1, 4
+	r.Status(Record{ID: "api", State: Working, Msg: "child"})
+	r.Status(Record{State: Working, Done: &done, Total: &total, Unit: "services", Msg: "Rolling out"})
+	r.Status(Record{State: Clear})
+	r.End(End{Exit: 1, State: Error, Msg: "failed"})
+	want := "\x1b]7501;state=working:progress=25:app=shipit:msg=Um9sbGluZyBvdXQ=\x1b\\" +
+		"\x1b]7501;state=error:app=shipit:msg=ZmFpbGVk\x1b\\"
+	if term.String() != want {
+		t.Errorf("terminal got %q\nwant %q", term.String(), want)
+	}
+}
+
+func TestConcurrentWritersKeepWholeLines(t *testing.T) {
+	dir := t.TempDir()
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir}), NoParentEnv: true})
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				r.Status(Record{ID: "w" + string(rune('a'+i)), State: Working, Msg: strings.Repeat("x", 500)})
+			}
+		}()
+	}
+	wg.Wait()
+	r.End(End{State: Done, Msg: "ok"})
+	data, _ := os.ReadFile(one(t, dir))
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines) != 1+8*50+1 {
+		t.Fatalf("%d lines", len(lines))
+	}
+	for i, l := range lines {
+		if !json.Valid([]byte(l)) {
+			t.Fatalf("line %d is not whole JSON", i+1)
+		}
+	}
+}
+
+func TestRunIDsFitTheGrammar(t *testing.T) {
+	id := newRunID(time.Now(), "c++-tool.v2")
+	if !ValidRunID(id) {
+		t.Errorf("%q is not a valid run id", id)
+	}
+	long := newRunID(time.Now(), strings.Repeat("a", 32))
+	if !ValidRunID(long) {
+		t.Errorf("%q (%d bytes) is not a valid run id", long, len(long))
+	}
+}

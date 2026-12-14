@@ -1,0 +1,34 @@
+{
+  "run": {
+    "feed": "1.0",
+    "run": "20261214T150203Z-shipit-48211-a1b2",
+    "app": "shipit",
+    "version": "1.42.0",
+    "title": "release api 2.4.1 to production",
+    "pid": 48211,
+    "t": "2026-12-14T15:02:03.120Z"
+  },
+  "records": [
+    {
+      "state": "working",
+      "title": "api to production",
+      "msg": "Dispatching the deploy workflow",
+      "t": "2026-12-14T15:02:03.400Z"
+    }
+  ],
+  "links": [],
+  "actions": [],
+  "notes": [],
+  "end": {
+    "exit": 0,
+    "state": "done",
+    "msg": "api serves 2.4.1 in production",
+    "outcome": {
+      "rolled_back": false,
+      "tasks": 5,
+      "verdict": "serving"
+    },
+    "t": "2026-12-14T15:10:00.000Z"
+  },
+  "ignored": []
+}

@@ -1,0 +1,11 @@
+{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"20261214T150203Z-shipit-48211-a1b2","app":"shipit","title":"release api and web","pid":48211,"parent":"20261214T150101Z-release_sh-48100-0f0f","origin":{"CLAUDE_CODE_SESSION_ID":"00000000-0000-4000-8000-000000000001"}}
+{"type":"status","t":"2026-12-14T15:02:04.000Z","id":"api","state":"working","title":"API","msg":"Rolling out"}
+{"type":"status","t":"2026-12-14T15:02:05.000Z","id":"api/gate","state":"working","title":"Gate"}
+{"type":"status","t":"2026-12-14T15:02:06.000Z","id":"api/infra","state":"working","done":1,"total":5,"unit":"tasks"}
+{"type":"status","t":"2026-12-14T15:02:07.000Z","id":"web","state":"working","title":"Web"}
+{"type":"link","t":"2026-12-14T15:02:07.500Z","id":"web","rel":"run","label":"Web deploy run","url":"https://example.com/runs/77"}
+{"type":"link","t":"2026-12-14T15:02:07.600Z","rel":"dashboard","label":"Release dashboard","url":"https://example.com/releases/12"}
+{"type":"status","t":"2026-12-14T15:02:08.000Z","id":"api/infra","state":"working","done":3,"total":5,"unit":"tasks","title":"Infra"}
+{"type":"status","t":"2026-12-14T15:02:09.000Z","id":"api","state":"working","msg":"Still rolling out"}
+{"type":"status","t":"2026-12-14T15:02:10.000Z","id":"web","state":"clear"}
+{"type":"status","t":"2026-12-14T15:02:11.000Z","id":"api/gate","state":"done","title":"Gate","msg":"Approved"}

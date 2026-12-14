@@ -1,0 +1,61 @@
+{
+  "run": {
+    "feed": "1.0",
+    "run": "20261214T150203Z-shipit-48211-a1b2",
+    "app": "shipit",
+    "version": "1.42.0",
+    "title": "release api 2.4.1 to production",
+    "pid": 48211,
+    "t": "2026-12-14T15:02:03.120Z"
+  },
+  "records": [
+    {
+      "id": "api/gate",
+      "state": "done",
+      "title": "Gate",
+      "msg": "Approved",
+      "t": "2026-12-14T15:07:12.020Z"
+    }
+  ],
+  "links": [
+    {
+      "id": "api",
+      "rel": "run",
+      "label": "Deploy workflow run, second attempt",
+      "url": "https://example.com/runs/9124",
+      "t": "2026-12-14T15:03:43.000Z"
+    },
+    {
+      "id": "api",
+      "label": "Dashboard",
+      "url": "https://example.com/d/2",
+      "t": "2026-12-14T15:03:45.000Z"
+    }
+  ],
+  "actions": [
+    {
+      "id": "api/gate",
+      "label": "Approve the production apply",
+      "url": "https://example.com/approve/11f72f",
+      "t": "2026-12-14T15:03:46.000Z"
+    }
+  ],
+  "notes": [
+    {
+      "id": "api",
+      "level": "warn",
+      "msg": "Production carries little traffic before 9am",
+      "detail": "Silence is not failure.\n\tTrigger traffic to confirm.",
+      "file": "deploy.yaml",
+      "line": 12,
+      "t": "2026-12-14T15:03:47.000Z"
+    }
+  ],
+  "end": {
+    "exit": 0,
+    "state": "done",
+    "msg": "api serves 2.4.1 in production",
+    "t": "2026-12-14T15:48:10.900Z"
+  },
+  "ignored": []
+}

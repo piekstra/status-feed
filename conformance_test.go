@@ -1,0 +1,59 @@
+package statusfeed
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+var update = flag.Bool("update", false, "rewrite testdata/conformance/*.expected.json from the reader")
+
+// notFeed is the expected state of a file a reader ignores whole.
+type notFeed struct {
+	NotFeed string `json:"not_feed"`
+}
+
+func TestConformance(t *testing.T) {
+	feeds, _ := filepath.Glob("testdata/conformance/*.jsonl")
+	if len(feeds) == 0 {
+		t.Fatal("no conformance feeds")
+	}
+	for _, path := range feeds {
+		name := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+		t.Run(name, func(t *testing.T) {
+			feed, err := ReadFile(path)
+			var got any = feed
+			if err != nil {
+				if !errors.Is(err, ErrNotFeed) {
+					t.Fatal(err)
+				}
+				got = notFeed{NotFeed: strings.TrimPrefix(err.Error(), ErrNotFeed.Error()+": ")}
+			}
+			var buf bytes.Buffer
+			enc := json.NewEncoder(&buf)
+			enc.SetEscapeHTML(false)
+			enc.SetIndent("", "  ")
+			if err := enc.Encode(got); err != nil {
+				t.Fatal(err)
+			}
+			want := strings.TrimSuffix(path, ".jsonl") + ".expected.json"
+			if *update {
+				if err := os.WriteFile(want, buf.Bytes(), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			expected, err := os.ReadFile(want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(buf.Bytes(), expected) {
+				t.Errorf("state differs from %s:\n%s", want, buf.String())
+			}
+		})
+	}
+}
