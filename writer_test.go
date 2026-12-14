@@ -366,6 +366,7 @@ func TestSkippedLinesAreNotWrittenAndTheFeedStaysOpen(t *testing.T) {
 	if after2, _ := os.ReadFile(one(t, dir)); len(after2) <= len(after) {
 		t.Error("the feed stays open after a skipped line")
 	}
+	r.End(End{State: Done, Msg: "ok"}) // Windows cannot remove a file still open
 }
 
 func TestEncodeSkipsWhatItCannotShorten(t *testing.T) {
