@@ -35,6 +35,12 @@ func TestConformance(t *testing.T) {
 	if len(feeds) == 0 {
 		t.Fatal("no conformance feeds")
 	}
+	expected, _ := filepath.Glob("testdata/conformance/*.expected.json")
+	for _, e := range expected {
+		if _, err := os.Stat(strings.TrimSuffix(e, ".expected.json") + ".jsonl"); err != nil {
+			t.Errorf("%s has no feed beside it", e)
+		}
+	}
 	for _, path := range feeds {
 		name := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 		t.Run(name, func(t *testing.T) {

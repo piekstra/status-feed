@@ -19,8 +19,8 @@ import (
 var ErrNotFeed = errors.New("statusfeed: not a status feed")
 
 // ErrRefused means ReadFile would not open a path SPEC.md has hosts ignore:
-// a symbolic link, something other than a regular file, or a file another
-// user owns.
+// a symbolic link, something other than a regular file, or (on Unix-like
+// systems) a file another user owns.
 var ErrRefused = errors.New("statusfeed: refused to open")
 
 // Problem is a line a reader ignored because it broke a rule.

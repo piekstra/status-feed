@@ -178,7 +178,7 @@ A run is in one of three conditions:
 
 1. **Ended**, when it has an `end` line. Its state is the `end` line's.
 2. **Running**, when it has no `end` line and a process with its `pid` is alive and started no later than the `run` line's `t`. The root record, when there is one, says what it is doing.
-3. **Lost**, otherwise: it stopped without reporting (killed, crashed). A host says so and MUST NOT show its records as live.
+3. **Lost**, otherwise: it stopped without reporting (killed, crashed). A host says so and MUST NOT show its `working` or `blocked` records as live.
 
 Once a run is ended or lost, its `working` and `blocked` records are no longer live, as a terminal drops them when a program exits; its `done` and `error` records stay.
 
@@ -189,7 +189,7 @@ The host owns the directory and decides how long files stay. A host SHOULD remov
 ## Security
 
 - The host creates the directory with mode `0700`; writers create files with mode `0600`.
-- A host opens feed files without following symbolic links, without blocking, and only when they are regular files its user owns. Anyone who can write in the directory chooses file names, so a host escapes them before printing them.
+- A host opens feed files without following symbolic links, without blocking, and only when they are regular files its user owns. (The reference library checks the owner on Unix-like systems only.) Anyone who can write in the directory chooses file names, so a host escapes them before printing them.
 - Writers MUST NOT put secrets, credentials, tokens or personal data in any field, including a command in an `action`.
 - A feed's writer may be a sandboxed program, and a host shows its `command` to a person who may run it outside the sandbox. The string rules keep what is displayed and what is copied the same; a host SHOULD still say which run asks for it.
 - A feed is untrusted input. A host renders text as text, opens only `https` and `http` URLs, and never runs a command on its own.
