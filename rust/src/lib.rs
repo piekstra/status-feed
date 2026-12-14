@@ -33,7 +33,7 @@ mod writer;
 pub use alive::alive;
 pub use host::Here;
 pub use reader::{read, read_file, Condition, Feed, Problem, ReadError};
-pub use writer::{Error, Options, Run, Task, TruncatedError};
+pub use writer::{Cause, Countable, Error, LineKind, Options, Run, Task, TruncatedError};
 
 /// The feed format version this crate writes and reads.
 pub const VERSION: &str = "1.0";

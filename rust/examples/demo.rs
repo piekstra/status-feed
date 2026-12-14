@@ -50,5 +50,8 @@ fn main() {
             .outcome("verdict", "serving")
             .outcome("tasks", 5),
     );
-    println!("{}", run.err().unwrap_or_else(|| "ok".into()));
+    println!(
+        "{}",
+        run.err().map_or_else(|| "ok".into(), |e| e.to_string())
+    );
 }

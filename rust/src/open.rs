@@ -42,11 +42,40 @@ pub(crate) fn open_no_follow(path: &Path) -> Result<File, OpenError> {
     Ok(file)
 }
 
+/// Opens a feed file without following a symbolic link or other name
+/// surrogate (a junction), and refuses anything but a regular file. Every
+/// check is on the opened handle, so nothing can be swapped in between.
+/// Owners are not checked here.
+#[cfg(windows)]
+pub(crate) fn open_no_follow(path: &Path) -> Result<File, OpenError> {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+
+    // FILE_FLAG_BACKUP_SEMANTICS lets a directory open too, so it is refused
+    // below rather than failing as an access error.
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .map_err(OpenError::Io)?;
+    let meta = file.metadata().map_err(OpenError::Io)?;
+    if meta.file_type().is_symlink() {
+        return Err(OpenError::Refused("a symbolic link"));
+    }
+    if !meta.is_file() {
+        return Err(OpenError::Refused("not a regular file"));
+    }
+    Ok(file)
+}
+
 /// Opens a feed file, refusing a symbolic link and anything but a regular
 /// file, and refusing the opened file when its size or modification time
 /// differ from the path's, as a swap in between would. Owners are not
 /// checked here.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub(crate) fn open_no_follow(path: &Path) -> Result<File, OpenError> {
     let before = std::fs::symlink_metadata(path).map_err(OpenError::Io)?;
     if !before.file_type().is_file() {

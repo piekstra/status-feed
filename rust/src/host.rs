@@ -149,15 +149,9 @@ mod tests {
 
     #[test]
     fn fingerprints_match_the_go_package() {
-        // sha256("status-feed/boot/abc")[:8] in hex, as Go's fingerprint gives.
-        assert_eq!(fingerprint("boot", "abc"), {
-            let sum = Sha256::digest(b"status-feed/boot/abc");
-            sum[..8]
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>()
-        });
-        assert_eq!(fingerprint("boot", "abc").len(), 16);
+        // The Go package's TestFingerprintMatchesTheRustCrate pins the same
+        // value: sha256("status-feed/boot/abc"), first 8 bytes in hex.
+        assert_eq!(fingerprint("boot", "abc"), "f72d0f7d1cbd172e");
         assert_eq!(fingerprint("boot", ""), "");
     }
 

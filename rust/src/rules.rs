@@ -62,7 +62,9 @@ pub(crate) fn command_ok(s: &str, limit: usize) -> bool {
     text_ok(s, limit, false) && !s.chars().any(format_char)
 }
 
-/// Unicode general category Cf (format characters).
+/// Unicode general category Cf (format characters), copied from Unicode
+/// 17.0.0 as Go's unicode package gives it. testdata/unicode-cf.txt holds the
+/// same ranges; a test in each language checks its side against that file.
 fn format_char(c: char) -> bool {
     matches!(c as u32,
         0x00AD | 0x0600..=0x0605 | 0x061C | 0x06DD | 0x070F | 0x0890..=0x0891 | 0x08E2 | 0x180E
@@ -341,6 +343,30 @@ pub(crate) fn clean_detail(s: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_characters_match_the_table() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../testdata/unicode-cf.txt");
+        let table = std::fs::read_to_string(path).unwrap();
+        let ranges: Vec<(u32, u32)> = table
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| {
+                let (lo, hi) = l.split_once("..").unwrap();
+                (
+                    u32::from_str_radix(lo, 16).unwrap(),
+                    u32::from_str_radix(hi, 16).unwrap(),
+                )
+            })
+            .collect();
+        assert!(!ranges.is_empty());
+        for c in (0..=0x10FFFF).filter_map(char::from_u32) {
+            let listed = ranges
+                .iter()
+                .any(|&(lo, hi)| (lo..=hi).contains(&(c as u32)));
+            assert_eq!(format_char(c), listed, "U+{:04X}", c as u32);
+        }
+    }
 
     #[test]
     fn grammars() {

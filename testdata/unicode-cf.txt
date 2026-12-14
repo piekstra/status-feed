@@ -1,0 +1,26 @@
+# Unicode general category Cf (format characters) at Unicode 17.0.0, as
+# contiguous ranges of code points in hex. A command or URL holding one is
+# refused. TestFormatCharactersMatchTheTable checks it against the Go
+# toolchain's unicode package, and the Rust crate's
+# format_characters_match_the_table checks rules.rs against it.
+00AD..00AD
+0600..0605
+061C..061C
+06DD..06DD
+070F..070F
+0890..0891
+08E2..08E2
+180E..180E
+200B..200F
+202A..202E
+2060..2064
+2066..206F
+FEFF..FEFF
+FFF9..FFFB
+110BD..110BD
+110CD..110CD
+13430..1343F
+1BCA0..1BCA3
+1D173..1D17A
+E0001..E0001
+E0020..E007F

@@ -1,12 +1,13 @@
 //! Reading a feed: SPEC.md's "Reading a feed" rules.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 
 use chrono::{DateTime, FixedOffset, Utc};
-use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -508,35 +509,37 @@ impl State_ {
 /// and no object anywhere in it holding the same key twice.
 fn parse_object(line: &[u8]) -> Result<Map<String, Value>, String> {
     let text = std::str::from_utf8(line).map_err(|_| "not valid UTF-8".to_string())?;
-    match serde_json::from_str::<Checked>(text) {
-        Ok(Checked(Value::Object(m))) => Ok(m),
-        Ok(_) => Err("not a JSON object".into()),
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("appears twice") {
-                Err(msg.split(" at line ").next().unwrap_or(&msg).to_string())
-            } else if msg.contains("trailing characters") {
-                Err("text after the JSON object".into())
-            } else {
-                Err("not a JSON object".into())
-            }
-        }
+    let twice = RefCell::new(None);
+    let mut de = serde_json::Deserializer::from_str(text);
+    let parsed = Checked { twice: &twice }.deserialize(&mut de);
+    if let Some(key) = twice.into_inner() {
+        return Err(format!("key {key:?} appears twice"));
+    }
+    let Ok(Value::Object(m)) = parsed else {
+        return Err("not a JSON object".into());
+    };
+    de.end()
+        .map_err(|_| "text after the JSON object".to_string())?;
+    Ok(m)
+}
+
+/// Reads a JSON value, refusing an object that holds the same key twice,
+/// which serde_json would otherwise settle by keeping the last. The first
+/// such key goes in `twice`.
+#[derive(Clone, Copy)]
+struct Checked<'a> {
+    twice: &'a RefCell<Option<String>>,
+}
+
+impl<'de> DeserializeSeed<'de> for Checked<'_> {
+    type Value = Value;
+
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        d.deserialize_any(self)
     }
 }
 
-/// A JSON value that refuses an object holding the same key twice, which
-/// serde_json would otherwise settle by keeping the last.
-struct Checked(Value);
-
-impl<'de> Deserialize<'de> for Checked {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        d.deserialize_any(CheckedVisitor).map(Checked)
-    }
-}
-
-struct CheckedVisitor;
-
-impl<'de> Visitor<'de> for CheckedVisitor {
+impl<'de> Visitor<'de> for Checked<'_> {
     type Value = Value;
 
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -568,7 +571,7 @@ impl<'de> Visitor<'de> for CheckedVisitor {
     }
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
         let mut out = Vec::new();
-        while let Some(Checked(v)) = seq.next_element()? {
+        while let Some(v) = seq.next_element_seed(self)? {
             out.push(v);
         }
         Ok(Value::Array(out))
@@ -577,9 +580,10 @@ impl<'de> Visitor<'de> for CheckedVisitor {
         let mut out = Map::new();
         while let Some(key) = map.next_key::<String>()? {
             if out.contains_key(&key) {
-                return Err(de::Error::custom(format!("key {key:?} appears twice")));
+                *self.twice.borrow_mut() = Some(key);
+                return Err(de::Error::custom("a key appears twice"));
             }
-            let Checked(v) = map.next_value()?;
+            let v = map.next_value_seed(self)?;
             out.insert(key, v);
         }
         Ok(Value::Object(out))

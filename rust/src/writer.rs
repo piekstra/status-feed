@@ -42,7 +42,10 @@ pub struct Options {
     pub now: Now,
     /// Replaces the timer that writes held reports, for tests: it runs the
     /// task after the duration, on another thread and not before it
-    /// returns, and returns a task that stops it.
+    /// returns, and returns a task that stops it. The run calls it with its
+    /// state locked and calls the stop task with nothing locked; the
+    /// scheduled task locks the run, so neither closure may run the task
+    /// itself or wait for it. Both may be called from any thread.
     pub after_func: AfterFunc,
 }
 
@@ -73,11 +76,14 @@ impl Options {
 }
 
 /// A method's error: input no feed may hold (nothing was written), or a
-/// line that had to be shortened or skipped to fit [`MAX_LINE`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// line that had to be shortened or skipped. [`Run::err`] also reports a
+/// write that failed, which ended the feed: methods never return that one,
+/// since a failed feed must not stop the program.
+#[derive(Debug, Clone)]
 pub enum Error {
     Invalid(String),
     Truncated(TruncatedError),
+    Io(Arc<std::io::Error>),
 }
 
 impl fmt::Display for Error {
@@ -85,63 +91,146 @@ impl fmt::Display for Error {
         match self {
             Error::Invalid(why) => write!(f, "statusfeed: {why}"),
             Error::Truncated(t) => t.fmt(f),
+            Error::Io(e) => write!(f, "statusfeed: {e}"),
         }
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Io(e) => Some(e.as_ref()),
+            _ => None,
+        }
+    }
+}
 
-/// A line did not fit [`MAX_LINE`] once JSON escaping was applied. Unless
-/// `skipped`, it was written shorter: a note's detail was cut, or an end's
-/// outcome lost the keys in `dropped`, and an `end` that returns it has ended
-/// the run. A skipped line was not written; the feed stays open.
+/// A line's type, as its `type` key names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LineKind {
+    Run,
+    Status,
+    Link,
+    Action,
+    Note,
+    End,
+}
+
+impl LineKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LineKind::Run => "run",
+            LineKind::Status => "status",
+            LineKind::Link => "link",
+            LineKind::Action => "action",
+            LineKind::Note => "note",
+            LineKind::End => "end",
+        }
+    }
+}
+
+impl fmt::Display for LineKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// What a run keeps at most of, so a reader never stops short of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Countable {
+    /// Records at once: [`MAX_RECORDS`].
+    Records,
+    /// [`MAX_LINKS`].
+    Links,
+    /// [`MAX_ACTIONS`].
+    Actions,
+    /// [`MAX_NOTES`].
+    Notes,
+}
+
+impl Countable {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Countable::Records => "records",
+            Countable::Links => "links",
+            Countable::Actions => "actions",
+            Countable::Notes => "notes",
+        }
+    }
+
+    /// The most a run keeps.
+    pub fn max(self) -> usize {
+        match self {
+            Countable::Records => MAX_RECORDS,
+            Countable::Links => MAX_LINKS,
+            Countable::Actions => MAX_ACTIONS,
+            Countable::Notes => MAX_NOTES,
+        }
+    }
+}
+
+impl fmt::Display for Countable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Why a line was shortened or skipped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cause {
+    /// Written shorter to fit [`MAX_LINE`]: a note's detail was cut, or an
+    /// end's outcome lost the keys in `dropped`.
+    Shortened { dropped: Vec<String> },
+    /// Not written: over [`MAX_LINE`] with nothing left to shorten.
+    TooLong,
+    /// Not written: the file is past [`WRITER_BUDGET`], or the line would
+    /// take the room kept for the end line.
+    Budget,
+    /// Not written: the run already holds `max` of `what`, the most a reader
+    /// keeps.
+    Limit { what: Countable, max: usize },
+}
+
+/// A line that was shortened or skipped. A skipped line was not written and
+/// the feed stays open; an `end` that returns a shortened one has ended the
+/// run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TruncatedError {
-    pub kind: &'static str,
-    pub dropped: Vec<String>,
-    pub skipped: bool,
-    /// The line was skipped because the file is past [`WRITER_BUDGET`], not
-    /// because the line itself is too long.
-    pub budget: bool,
-    /// The count the run already holds the most of ("records", "links",
-    /// "actions" or "notes"), `limit_n` being that most, when the line was
-    /// skipped to keep to what a reader keeps.
-    pub limit: Option<&'static str>,
-    pub limit_n: usize,
+    pub kind: LineKind,
+    pub cause: Cause,
+}
+
+impl TruncatedError {
+    /// Whether the line was left out rather than written shorter.
+    pub fn skipped(&self) -> bool {
+        !matches!(self.cause, Cause::Shortened { .. })
+    }
 }
 
 impl fmt::Display for TruncatedError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if let Some(limit) = self.limit {
-            write!(
+        let kind = self.kind;
+        match &self.cause {
+            Cause::Limit { what, max } => write!(
                 f,
-                "statusfeed: a run keeps at most {} {limit}; {} line skipped",
-                self.limit_n, self.kind
-            )
-        } else if self.budget {
-            write!(
+                "statusfeed: a run keeps at most {max} {what}; {kind} line skipped"
+            ),
+            Cause::Budget => write!(
                 f,
-                "statusfeed: the feed is past its {WRITER_BUDGET}-byte budget; {} line skipped",
-                self.kind
-            )
-        } else if self.skipped {
-            write!(
-                f,
-                "statusfeed: {} line over {MAX_LINE} bytes; skipped",
-                self.kind
-            )
-        } else if !self.dropped.is_empty() {
-            write!(
+                "statusfeed: the feed is past its {WRITER_BUDGET}-byte budget; {kind} line skipped"
+            ),
+            Cause::TooLong => write!(f, "statusfeed: {kind} line over {MAX_LINE} bytes; skipped"),
+            Cause::Shortened { dropped } if !dropped.is_empty() => write!(
                 f,
                 "statusfeed: end line over {MAX_LINE} bytes; dropped outcome keys {}",
-                self.dropped.join(", ")
-            )
-        } else {
-            write!(
-                f,
-                "statusfeed: {} line over {MAX_LINE} bytes; shortened it",
-                self.kind
-            )
+                dropped.join(", ")
+            ),
+            Cause::Shortened { .. } => {
+                write!(
+                    f,
+                    "statusfeed: {kind} line over {MAX_LINE} bytes; shortened it"
+                )
+            }
         }
     }
 }
@@ -172,7 +261,7 @@ struct Inner {
     id: String,
     term: Option<Box<dyn Write + Send>>,
     ended: bool,
-    err: Option<String>,
+    err: Option<Error>,
     /// The file's size; each record's last written report and when; and the
     /// latest report held back by the once-a-second rule.
     written: usize,
@@ -228,7 +317,7 @@ impl Run {
                     }
                     Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
                     Err(e) => {
-                        inner.err = Some(e.to_string());
+                        inner.err = Some(Error::Io(Arc::new(e)));
                         break;
                     }
                 }
@@ -264,7 +353,7 @@ impl Run {
         let mut inner = run.lock();
         if inner.file.is_some() {
             info.run = inner.id.clone();
-            let _ = inner.write("run", &info);
+            let _ = inner.write(LineKind::Run, &info);
         }
         drop(inner);
         Ok(run)
@@ -287,7 +376,7 @@ impl Run {
 
     /// The last error writing the feed: one that ended it (a failed write),
     /// or a line it shortened or skipped.
-    pub fn err(&self) -> Option<String> {
+    pub fn err(&self) -> Option<Error> {
         self.lock().err.clone()
     }
 
@@ -324,7 +413,7 @@ impl Run {
         } else if !inner.last.contains_key(rec.id.as_deref().unwrap_or(""))
             && inner.last.len() >= MAX_RECORDS
         {
-            return inner.over_count("status", "records", MAX_RECORDS);
+            return inner.over_count(LineKind::Status, Countable::Records);
         }
         inner.write_status(&self.s.app, rec, at)
     }
@@ -347,10 +436,10 @@ impl Run {
             None => format!("{owner}\0\0{}", l.label),
         };
         if !inner.links.contains_key(&key) && inner.links.len() >= MAX_LINKS {
-            return inner.over_count("link", "links", MAX_LINKS);
+            return inner.over_count(LineKind::Link, Countable::Links);
         }
         l.t = stamp(at);
-        let res = inner.write("link", &l);
+        let res = inner.write(LineKind::Link, &l);
         inner.links.insert(key, owner);
         res
     }
@@ -369,10 +458,10 @@ impl Run {
         inner.flush_due(&self.s.app, at);
         let id = a.id.clone().unwrap_or_default();
         if !inner.actions.contains(&id) && inner.actions.len() >= MAX_ACTIONS {
-            return inner.over_count("action", "actions", MAX_ACTIONS);
+            return inner.over_count(LineKind::Action, Countable::Actions);
         }
         a.t = stamp(at);
-        let res = inner.write("action", &a);
+        let res = inner.write(LineKind::Action, &a);
         inner.actions.insert(id);
         res
     }
@@ -391,11 +480,11 @@ impl Run {
         let at = (self.s.now)();
         inner.flush_due(&self.s.app, at);
         if inner.notes >= MAX_NOTES {
-            return inner.over_count("note", "notes", MAX_NOTES);
+            return inner.over_count(LineKind::Note, Countable::Notes);
         }
         n.t = stamp(at);
         inner.notes += 1;
-        inner.write("note", &n)
+        inner.write(LineKind::Note, &n)
     }
 
     /// Writes the run's last line and closes its file, after any report the
@@ -415,19 +504,21 @@ impl Run {
             return Ok(());
         }
         inner.ended = true;
-        if let Some(stop) = inner.stop_flush.take() {
-            stop();
-        }
+        let stop = inner.stop_flush.take();
         let at = (self.s.now)();
         inner.flush_all(&self.s.app, at);
         e.t = stamp(at);
-        let res = inner.write("end", &e);
+        let res = inner.write(LineKind::End, &e);
         let mut report = osc7501::Report::new(to_osc(e.state));
         report.kind = e.kind.map(to_osc_kind);
         report.app = self.s.app.clone();
         report.msg = e.msg.clone();
         inner.report(&report);
         inner.file = None;
+        drop(inner);
+        if let Some(stop) = stop {
+            stop();
+        }
         res
     }
 }
@@ -443,7 +534,9 @@ impl Drop for Run {
         let at = (self.s.now)();
         inner.flush_all(&self.s.app, at);
         inner.ended = true;
-        if let Some(stop) = inner.stop_flush.take() {
+        let stop = inner.stop_flush.take();
+        drop(inner);
+        if let Some(stop) = stop {
             stop();
         }
     }
@@ -529,32 +622,29 @@ impl Inner {
     /// to be shortened or skipped is recorded and returned. Past the budget
     /// only what a host needs to show the run's state goes in, and the last
     /// MAX_LINE bytes stay free for the end line.
-    fn write<T: Serialize + Shorten>(&mut self, kind: &'static str, v: &T) -> Result<(), Error> {
+    fn write<T: Serialize + Shorten>(&mut self, kind: LineKind, v: &T) -> Result<(), Error> {
         if self.file.is_none() {
             return Ok(());
         }
         let (line, trunc) = encode(kind, v);
         if let Some(t) = &trunc {
-            self.err = Some(t.to_string());
+            self.err = Some(Error::Truncated(t.clone()));
         }
         if let Some(line) = line {
             let over_cap = self.written + line.len() > MAX_FILE_BYTES - MAX_LINE;
-            let past_budget = self.written > WRITER_BUDGET && matches!(kind, "note" | "link");
-            if kind != "end" && (over_cap || past_budget) {
-                let skip = TruncatedError {
+            let past_budget =
+                self.written > WRITER_BUDGET && matches!(kind, LineKind::Note | LineKind::Link);
+            if kind != LineKind::End && (over_cap || past_budget) {
+                let skip = Error::Truncated(TruncatedError {
                     kind,
-                    dropped: Vec::new(),
-                    skipped: true,
-                    budget: true,
-                    limit: None,
-                    limit_n: 0,
-                };
-                self.err = Some(skip.to_string());
-                return Err(Error::Truncated(skip));
+                    cause: Cause::Budget,
+                });
+                self.err = Some(skip.clone());
+                return Err(skip);
             }
             self.written += line.len();
             if let Err(e) = self.file.as_mut().map_or(Ok(()), |f| f.write_all(&line)) {
-                self.err = Some(e.to_string());
+                self.err = Some(Error::Io(Arc::new(e)));
                 self.file = None;
             }
         }
@@ -564,7 +654,7 @@ impl Inner {
     /// Writes `rec` and mirrors the root record to the terminal.
     fn write_status(&mut self, app: &str, mut rec: Record, at: DateTime<Utc>) -> Result<(), Error> {
         rec.t = stamp(at);
-        let res = self.write("status", &rec);
+        let res = self.write(LineKind::Status, &rec);
         if rec.id.is_none() && rec.state != State::Clear {
             let progress = rec
                 .progress
@@ -659,22 +749,16 @@ impl Inner {
     /// Records and returns a skip for a line past what a reader keeps:
     /// MAX_RECORDS records at once, MAX_LINKS links, MAX_ACTIONS actions,
     /// MAX_NOTES notes.
-    fn over_count(
-        &mut self,
-        kind: &'static str,
-        limit: &'static str,
-        n: usize,
-    ) -> Result<(), Error> {
-        let skip = TruncatedError {
+    fn over_count(&mut self, kind: LineKind, what: Countable) -> Result<(), Error> {
+        let skip = Error::Truncated(TruncatedError {
             kind,
-            dropped: Vec::new(),
-            skipped: true,
-            budget: false,
-            limit: Some(limit),
-            limit_n: n,
-        };
-        self.err = Some(skip.to_string());
-        Err(Error::Truncated(skip))
+            cause: Cause::Limit {
+                what,
+                max: what.max(),
+            },
+        });
+        self.err = Some(skip.clone());
+        Err(skip)
     }
 
     fn report(&mut self, r: &osc7501::Report) {
@@ -720,34 +804,28 @@ impl Shorten for End {
 /// MAX_LINE it shortens what it can and says so beside the line it returns;
 /// a line it cannot shorten comes back `None`.
 fn encode<T: Serialize + Shorten>(
-    kind: &'static str,
+    kind: LineKind,
     v: &T,
 ) -> (Option<Vec<u8>>, Option<TruncatedError>) {
+    let too_long = || {
+        Some(TruncatedError {
+            kind,
+            cause: Cause::TooLong,
+        })
+    };
     let mut cur = v.clone();
     let mut dropped = Vec::new();
     let mut shortened = false;
     loop {
         let Ok(line) = line(kind, &cur) else {
-            return (
-                None,
-                Some(TruncatedError {
-                    kind,
-                    dropped: Vec::new(),
-                    skipped: true,
-                    budget: false,
-                    limit: None,
-                    limit_n: 0,
-                }),
-            );
+            return (None, too_long());
         };
         if line.len() <= MAX_LINE {
-            let trunc = (shortened || !dropped.is_empty()).then(|| TruncatedError {
+            let trunc = shortened.then(|| TruncatedError {
                 kind,
-                dropped: dropped.clone(),
-                skipped: false,
-                budget: false,
-                limit: None,
-                limit_n: 0,
+                cause: Cause::Shortened {
+                    dropped: dropped.clone(),
+                },
             });
             return (Some(line), trunc);
         }
@@ -759,24 +837,13 @@ fn encode<T: Serialize + Shorten>(
                 shortened = true;
                 cur = next;
             }
-            None => {
-                return (
-                    None,
-                    Some(TruncatedError {
-                        kind,
-                        dropped: Vec::new(),
-                        skipped: true,
-                        budget: false,
-                        limit: None,
-                        limit_n: 0,
-                    }),
-                )
-            }
+            None => return (None, too_long()),
         }
     }
 }
 
-fn line<T: Serialize>(kind: &str, v: &T) -> serde_json::Result<Vec<u8>> {
+fn line<T: Serialize>(kind: LineKind, v: &T) -> serde_json::Result<Vec<u8>> {
+    let kind = kind.as_str();
     let body = serde_json::to_vec(v)?;
     let mut out = Vec::with_capacity(body.len() + kind.len() + 12);
     out.extend_from_slice(b"{\"type\":\"");
@@ -844,6 +911,50 @@ fn run_id_for(t: DateTime<Utc>, app: &str, pid: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A status record the feed accepts is one OSC 7501 accepts too, so the
+    /// terminal mirror never drops a report the feed kept, and the reverse.
+    /// Go's table also holds an unknown state and kind, which these types
+    /// cannot hold.
+    #[test]
+    fn record_rules_match_osc7501() {
+        let records = [
+            Record::new(State::Working),
+            Record::new(State::Working)
+                .progress(40)
+                .title("Deploy")
+                .msg("Rolling out"),
+            Record::new(State::Blocked)
+                .kind(Kind::Permission)
+                .progress(40),
+            Record::new(State::Working).kind(Kind::Auth),
+            Record::new(State::Done).progress(40),
+            Record::new(State::Working).progress(140),
+            Record::new(State::Error).id("deploy/us-east"),
+            Record::new(State::Working).id("a//b"),
+            Record::new(State::Working).id("x/x/x/x/x/x/x/x/x"),
+            Record::new(State::Clear).id("deploy"),
+            Record::new(State::Clear).msg("bye"),
+            Record::new(State::Idle),
+        ];
+        for r in records {
+            let feed = check_record(&r);
+            let term = osc7501::encode(&osc7501::Report {
+                state: to_osc(r.state),
+                id: r.id.clone().unwrap_or_default(),
+                kind: r.kind.map(to_osc_kind),
+                progress: r.progress.map(|p| u8::try_from(p).unwrap()),
+                app: String::new(),
+                title: r.title.clone().unwrap_or_default(),
+                msg: r.msg.clone().unwrap_or_default(),
+            });
+            assert_eq!(
+                feed.is_ok(),
+                term.is_ok(),
+                "{r:?}: feed says {feed:?}, OSC 7501 says {term:?}"
+            );
+        }
+    }
 
     #[test]
     fn the_default_timer_runs_once_unless_stopped() {

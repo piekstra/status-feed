@@ -1,14 +1,19 @@
 //! Reads every feed in a directory and fails on any line it would ignore,
-//! for checking this crate against feeds another writer made:
+//! or on a feed whose host identity is not this host's, for checking this
+//! crate against feeds another writer made on this host:
 //! `cargo run --example check -- <dir>`.
 
 use std::process::ExitCode;
+
+use chrono::Utc;
+use status_feed::{Condition, Here};
 
 fn main() -> ExitCode {
     let Some(dir) = std::env::args().nth(1) else {
         eprintln!("usage: check <directory>");
         return ExitCode::from(2);
     };
+    let here = Here::this_host(Utc::now());
     let mut bad = false;
     let mut seen = 0;
     for entry in std::fs::read_dir(&dir).expect("a readable directory") {
@@ -21,6 +26,20 @@ fn main() -> ExitCode {
             Ok(feed) => {
                 for p in &feed.ignored {
                     println!("{}:{}: {}", path.display(), p.line, p.reason);
+                    bad = true;
+                }
+                // An ended run reads as ended wherever it was written, so
+                // judge the host as if the run had not ended: one written
+                // here must not read as written elsewhere.
+                let mut open = feed.clone();
+                open.end = None;
+                if open.condition(&here) == Condition::Unknown {
+                    println!(
+                        "{}: boot {:?} pidns {:?} is not this host's",
+                        path.display(),
+                        feed.run.boot,
+                        feed.run.pidns
+                    );
                     bad = true;
                 }
                 if feed.partial || feed.truncated {

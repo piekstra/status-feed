@@ -219,7 +219,7 @@ fn shortens_and_reports_over_long_lines() {
             .at("f".repeat(2000), 1),
     );
     assert!(
-        matches!(&res, Err(Error::Truncated(t)) if t.kind == "note" && !t.skipped),
+        matches!(&res, Err(Error::Truncated(t)) if t.kind == LineKind::Note && t.cause == Cause::Shortened { dropped: vec![] }),
         "{res:?}"
     );
     let mut end = End::new(0, State::Done, "ok");
@@ -230,8 +230,17 @@ fn shortens_and_reports_over_long_lines() {
     let Err(Error::Truncated(t)) = &res else {
         panic!("{res:?}")
     };
-    assert_eq!(t.dropped.last().map(String::as_str), Some("k31"));
-    assert!(run.err().is_some());
+    let Cause::Shortened { dropped } = &t.cause else {
+        panic!("{t:?}")
+    };
+    assert_eq!(dropped.last().map(String::as_str), Some("k31"));
+    assert!(t
+        .to_string()
+        .starts_with("statusfeed: end line over 8192 bytes; dropped outcome keys "));
+    assert!(
+        matches!(run.err(), Some(Error::Truncated(_))),
+        "the last error stays typed"
+    );
     let feed = read_file(d.one()).unwrap();
     assert!(feed.ignored.is_empty(), "{:?}", feed.ignored);
     assert_eq!(feed.notes.len(), 1);
@@ -320,6 +329,26 @@ fn read_file_wants_the_run_id_as_the_file_name() {
     assert!(matches!(
         read_file(d.0.join("r2.jsonl")),
         Err(ReadError::NotFeed(_))
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+fn read_file_refuses_links_and_directories() {
+    let d = Dir::new("refuse");
+    let target = d.0.join("target");
+    fs::write(&target, "{\"type\":\"run\",\"t\":\"2026-12-14T15:02:03.120Z\",\"feed\":\"1.0\",\"run\":\"r1\",\"app\":\"x\",\"pid\":1}\n").unwrap();
+    // Creating a symbolic link needs a privilege or developer mode, which
+    // CI's Windows runners have.
+    std::os::windows::fs::symlink_file(&target, d.0.join("r1.jsonl")).unwrap();
+    assert!(matches!(
+        read_file(d.0.join("r1.jsonl")),
+        Err(ReadError::Refused("a symbolic link"))
+    ));
+    fs::create_dir(d.0.join("r2.jsonl")).unwrap();
+    assert!(matches!(
+        read_file(d.0.join("r2.jsonl")),
+        Err(ReadError::Refused("not a regular file"))
     ));
 }
 
@@ -630,7 +659,7 @@ fn past_the_budget_only_state_and_the_end_go_in() {
     }
     let res = run.note(Note::new(Level::Info, "dropped"));
     assert!(
-        matches!(&res, Err(Error::Truncated(t)) if t.budget),
+        matches!(&res, Err(Error::Truncated(t)) if t.cause == Cause::Budget && t.skipped()),
         "{res:?}"
     );
     assert!(matches!(
@@ -714,7 +743,7 @@ fn a_writer_keeps_to_what_a_reader_keeps() {
     let run = Run::start(options(&[(ENV_DIR, &dv)])).unwrap();
     let mut skipped = 0;
     let mut count = |r: Result<(), Error>| {
-        if matches!(&r, Err(Error::Truncated(t)) if t.limit.is_some() && t.limit_n > 0 && t.to_string().contains("a run keeps at most"))
+        if matches!(&r, Err(Error::Truncated(t)) if matches!(t.cause, Cause::Limit { max, what } if max == what.max()) && t.to_string().contains("a run keeps at most"))
         {
             skipped += 1;
         }
@@ -997,5 +1026,58 @@ fn a_here_with_no_check_uses_the_crate_alive() {
         run(me, now).condition(&unset),
         Condition::Running,
         "a Here with no now reads at the current time"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_feed_that_cannot_be_created_reads_as_an_io_error() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = Dir::new("ioerr");
+    fs::set_permissions(&d.0, fs::Permissions::from_mode(0o500)).unwrap();
+    let run = Run::start(options(&[(ENV_DIR, &dir_var(&d))])).unwrap();
+    fs::set_permissions(&d.0, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(!run.enabled());
+    let Some(Error::Io(e)) = run.err() else {
+        panic!("{:?}", run.err())
+    };
+    assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
+    run.end(End::new(0, State::Done, "ok"))
+        .expect("a failed feed does not fail the program");
+}
+
+#[test]
+fn truncation_messages_match_the_go_package() {
+    let msg = |kind, cause| TruncatedError { kind, cause }.to_string();
+    assert_eq!(
+        msg(
+            LineKind::Link,
+            Cause::Limit {
+                what: Countable::Links,
+                max: 256
+            }
+        ),
+        "statusfeed: a run keeps at most 256 links; link line skipped"
+    );
+    assert_eq!(
+        msg(LineKind::Note, Cause::Budget),
+        format!("statusfeed: the feed is past its {WRITER_BUDGET}-byte budget; note line skipped")
+    );
+    assert_eq!(
+        msg(LineKind::Status, Cause::TooLong),
+        "statusfeed: status line over 8192 bytes; skipped"
+    );
+    assert_eq!(
+        msg(
+            LineKind::End,
+            Cause::Shortened {
+                dropped: vec!["a".into(), "b".into()]
+            }
+        ),
+        "statusfeed: end line over 8192 bytes; dropped outcome keys a, b"
+    );
+    assert_eq!(
+        msg(LineKind::Note, Cause::Shortened { dropped: vec![] }),
+        "statusfeed: note line over 8192 bytes; shortened it"
     );
 }
