@@ -434,7 +434,11 @@ func (f *Feed) Condition(h Here) Condition {
 		return Unknown
 	}
 	since, _ := time.Parse(time.RFC3339Nano, f.Run.T)
-	if h.Alive != nil && h.Alive(f.Run.PID, since) {
+	alive := h.Alive
+	if alive == nil {
+		alive = Alive
+	}
+	if alive(f.Run.PID, since) {
 		return Running
 	}
 	return Lost
@@ -444,11 +448,11 @@ func (f *Feed) Condition(h Here) Condition {
 // running or its liveness is unknown; once it ended or was lost, only done
 // and error records, as a terminal drops working and blocked records when a
 // program exits, plus blocked records while a blocked end is Waiting.
-func (f *Feed) Live(c Condition, now time.Time) []Record {
+func (f *Feed) Live(c Condition, h Here) []Record {
 	if c == Running || c == Unknown {
 		return f.Records
 	}
-	waiting := f.Waiting(now)
+	waiting := f.Waiting(h)
 	out := []Record{}
 	for _, r := range f.Records {
 		if r.State == Done || r.State == Error || (r.State == Blocked && waiting) {
@@ -459,11 +463,12 @@ func (f *Feed) Live(c Condition, now time.Time) []Record {
 }
 
 // Waiting reports whether the run ended blocked and its wait is still live
-// at now: the program exited while the work it ran waits on a person, so its
+// at h.Now: the program exited while the work it ran waits on a person, so its
 // blocked records stay live until the end's expires, and never past
 // WaitingLimit after the end, whatever expires says. An end dated more than
 // an hour ahead of now keeps no wait live.
-func (f *Feed) Waiting(now time.Time) bool {
+func (f *Feed) Waiting(h Here) bool {
+	now := h.Now
 	if f.End == nil || f.End.State != Blocked {
 		return false
 	}
@@ -483,9 +488,9 @@ func (f *Feed) Waiting(now time.Time) bool {
 // LiveActions is the actions a host shows: those whose record is blocked,
 // while the run is running or its liveness unknown, or while a blocked end
 // is Waiting.
-func (f *Feed) LiveActions(c Condition, now time.Time) []Action {
+func (f *Feed) LiveActions(c Condition, h Here) []Action {
 	out := []Action{}
-	if c != Running && c != Unknown && !f.Waiting(now) {
+	if c != Running && c != Unknown && !f.Waiting(h) {
 		return out
 	}
 	state := map[string]State{}

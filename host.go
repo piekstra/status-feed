@@ -18,9 +18,10 @@ type Here struct {
 	Boot  string
 	PIDNS string
 	// Alive reports whether a process with pid runs and started no later
-	// than since; Alive (the function) is the one to use.
+	// than since; nil means Alive, the package's own check.
 	Alive func(pid int, since time.Time) bool
-	Now   time.Time
+	// Now is the time every liveness rule is judged at.
+	Now time.Time
 }
 
 // ThisHost is Here for the machine and process this runs in, at now.

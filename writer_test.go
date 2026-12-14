@@ -536,19 +536,19 @@ func TestABlockedEndKeepsItsWaitUntilItExpires(t *testing.T) {
 		t.Errorf("terminal %q", term.String())
 	}
 	feed, _ := ReadFile(one(t, dir))
-	if feed.End == nil || feed.End.Kind != Permission || !feed.Waiting(time.Now()) || len(feed.LiveActions(Ended, time.Now())) != 1 || len(feed.Live(Ended, time.Now())) != 1 {
-		t.Fatalf("end %+v waiting %v", feed.End, feed.Waiting(time.Now()))
+	if feed.End == nil || feed.End.Kind != Permission || !feed.Waiting(Here{Now: time.Now()}) || len(feed.LiveActions(Ended, Here{Now: time.Now()})) != 1 || len(feed.Live(Ended, Here{Now: time.Now()})) != 1 {
+		t.Fatalf("end %+v waiting %v", feed.End, feed.Waiting(Here{Now: time.Now()}))
 	}
 	ended, _ := time.Parse(time.RFC3339Nano, feed.End.T)
-	if feed.Waiting(ended.Add(WaitingLimit+time.Minute)) || len(feed.LiveActions(Ended, ended.Add(WaitingLimit+time.Minute))) != 0 {
+	if feed.Waiting(Here{Now: ended.Add(WaitingLimit + time.Minute)}) || len(feed.LiveActions(Ended, Here{Now: ended.Add(WaitingLimit + time.Minute)})) != 0 {
 		t.Error("an expires past WaitingLimit does not keep the wait live longer")
 	}
 	feed.End.Expires = stamp(ended.Add(time.Hour))
-	if !feed.Waiting(ended.Add(30*time.Minute)) || feed.Waiting(ended.Add(2*time.Hour)) {
+	if !feed.Waiting(Here{Now: ended.Add(30 * time.Minute)}) || feed.Waiting(Here{Now: ended.Add(2 * time.Hour)}) {
 		t.Error("an earlier expires ends the wait sooner")
 	}
 	feed.End.Expires = ""
-	if !feed.Waiting(ended.Add(WaitingLimit-time.Minute)) || feed.Waiting(ended.Add(WaitingLimit+time.Minute)) {
+	if !feed.Waiting(Here{Now: ended.Add(WaitingLimit - time.Minute)}) || feed.Waiting(Here{Now: ended.Add(WaitingLimit + time.Minute)}) {
 		t.Error("with no expiry a wait lasts WaitingLimit after its end")
 	}
 }
@@ -589,7 +589,7 @@ func TestARunFromAnotherHostIsUnknown(t *testing.T) {
 		if looked != (c.want == Running) {
 			t.Errorf("%s: pid looked up %v", c.name, looked)
 		}
-		if got == Unknown && (len(feed.Live(got, at)) != 1 || len(feed.LiveActions(got, at)) != 1) {
+		if got == Unknown && (len(feed.Live(got, Here{Now: at})) != 1 || len(feed.LiveActions(got, Here{Now: at})) != 1) {
 			t.Errorf("%s: an unknown run shows its records and actions", c.name)
 		}
 	}
@@ -714,10 +714,22 @@ func TestAtTheCountsKnownItemsStillUpdateAndAClearFreesRoom(t *testing.T) {
 
 func TestAHeldReportIsWrittenWithoutAnotherCall(t *testing.T) {
 	dir := t.TempDir()
-	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir})})
+	at := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	var fire func()
+	var delay time.Duration
+	r, _ := Start(Options{
+		App: "shipit", Getenv: env(map[string]string{EnvDir: dir}),
+		Now:       func() time.Time { return at },
+		AfterFunc: func(d time.Duration, f func()) func() bool { delay, fire = d, f; return func() bool { return true } },
+	})
 	r.Status(Record{ID: "api", State: Working, Msg: "Dispatching"})
+	at = at.Add(300 * time.Millisecond)
 	r.Status(Record{ID: "api", State: Working, Msg: "Waiting for the workflow"}) // held
-	time.Sleep(ProgressEvery + 300*time.Millisecond)
+	if fire == nil || delay > ProgressEvery || delay <= 0 {
+		t.Fatalf("a held report arms the flush within a second: delay %v", delay)
+	}
+	at = at.Add(delay)
+	fire() // the timer, with no other call on the run
 	feed, _ := ReadFile(one(t, dir))
 	if len(feed.Records) != 1 || feed.Records[0].Msg != "Waiting for the workflow" {
 		t.Errorf("the held report reached the file on its own: %+v", feed.Records)
@@ -751,7 +763,7 @@ func TestFutureDatedLinesCannotKeepARunLive(t *testing.T) {
 	end := read(`{"type":"status","t":"2026-12-14T15:00:01Z","id":"g","state":"blocked","kind":"permission"}`,
 		`{"type":"action","t":"2026-12-14T15:00:02Z","id":"g","label":"Approve","command":"approve"}`,
 		`{"type":"end","t":"2099-01-01T00:00:00Z","exit":0,"state":"blocked","kind":"permission","msg":"waits"}`)
-	if end.Waiting(at) || len(end.LiveActions(Ended, at)) != 0 {
+	if end.Waiting(Here{Now: at}) || len(end.LiveActions(Ended, Here{Now: at})) != 0 {
 		t.Error("an end dated far ahead keeps no wait live")
 	}
 }

@@ -74,7 +74,7 @@ type shown struct {
 	file      string
 	condition statusfeed.Condition
 	feed      *statusfeed.Feed
-	now       time.Time
+	here      statusfeed.Here
 }
 
 // showRun is one run in show --json: this command's own shape, so a change
@@ -136,7 +136,7 @@ func show(args []string, stdout, stderr io.Writer, isAlive alive, now time.Time)
 		}
 		here := statusfeed.ThisHost(now)
 		here.Alive = isAlive
-		runs = append(runs, shown{file: f, condition: feed.Condition(here), feed: feed, now: now})
+		runs = append(runs, shown{file: f, condition: feed.Condition(here), feed: feed, here: here})
 	}
 	if *asJSON {
 		out := struct {
@@ -147,7 +147,7 @@ func show(args []string, stdout, stderr io.Writer, isAlive alive, now time.Time)
 			f := r.feed
 			out.Runs = append(out.Runs, showRun{
 				File: r.file, Condition: r.condition, Run: f.Run, Records: f.Records, Links: f.Links,
-				Actions: f.Actions, Notes: f.Notes, End: f.End, Waiting: f.Waiting(now), LiveActions: f.LiveActions(r.condition, now),
+				Actions: f.Actions, Notes: f.Notes, End: f.End, Waiting: f.Waiting(r.here), LiveActions: f.LiveActions(r.condition, r.here),
 				Ignored: f.Ignored, Partial: f.Partial, Truncated: f.Truncated,
 			})
 		}
@@ -219,7 +219,7 @@ func render(w io.Writer, r shown, pad string) {
 		head = append(head, f.Run.Title)
 	}
 	fmt.Fprintf(w, "%s%s\n", pad, strings.Join(head, " | "))
-	for _, rec := range f.Live(r.condition, r.now) {
+	for _, rec := range f.Live(r.condition, r.here) {
 		id := rec.ID
 		if id == "" {
 			id = "(root)"
@@ -236,7 +236,7 @@ func render(w io.Writer, r shown, pad string) {
 		}
 		fmt.Fprintf(w, "%s  %s | %s | %s\n", pad, id, strings.TrimSpace(state), orDash(join(rec.Title, rec.Msg)))
 	}
-	for _, a := range f.LiveActions(r.condition, r.now) {
+	for _, a := range f.LiveActions(r.condition, r.here) {
 		target := a.Command
 		if target == "" {
 			target = a.URL

@@ -38,9 +38,12 @@ type Options struct {
 	// environment for another purpose.
 	ExportParent bool
 
-	// Getenv and Now replace os.Getenv and time.Now, for tests.
-	Getenv func(string) string
-	Now    func() time.Time
+	// Getenv, Now and AfterFunc replace os.Getenv, time.Now and the timer
+	// that writes held reports, for tests. AfterFunc runs f after d and
+	// returns a function that stops it.
+	Getenv    func(string) string
+	Now       func() time.Time
+	AfterFunc func(d time.Duration, f func()) (stop func() bool)
 }
 
 // Run is one run's feed. Its methods are safe for concurrent use. A run with
@@ -69,9 +72,11 @@ type Run struct {
 	links   map[string]string
 	actions map[string]bool
 	notes   int
-	// flush writes held reports a second after they were held, so one is
-	// never left waiting on a call that does not come.
-	flush *time.Timer
+	// stopFlush stops the timer that writes held reports a second after
+	// they were held, so one is never left waiting on a call that does not
+	// come; nil while none runs.
+	stopFlush func() bool
+	afterFunc func(time.Duration, func()) func() bool
 }
 
 // Start begins a run. It opens the run's file when STATUS_FEED_DIR names a
@@ -89,8 +94,12 @@ func Start(o Options) (*Run, error) {
 	if now == nil {
 		now = time.Now
 	}
+	afterFunc := o.AfterFunc
+	if afterFunc == nil {
+		afterFunc = func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
+	}
 	r := &Run{app: o.App, term: o.Terminal, now: now, last: map[string]Record{}, lastAt: map[string]time.Time{},
-		pending: map[string]Record{}, links: map[string]string{}, actions: map[string]bool{}}
+		pending: map[string]Record{}, links: map[string]string{}, actions: map[string]bool{}, afterFunc: afterFunc}
 	dir := getenv(EnvDir)
 	if dir == "" || !filepath.IsAbs(dir) {
 		return r, nil
@@ -284,7 +293,7 @@ func (r *Run) hold(rec Record, at time.Time) bool {
 // armFlush starts the timer that writes held reports when the earliest is
 // due, if it is not running; the caller holds mu.
 func (r *Run) armFlush(at time.Time) {
-	if r.flush != nil || len(r.pending) == 0 {
+	if r.stopFlush != nil || len(r.pending) == 0 {
 		return
 	}
 	due := ProgressEvery
@@ -293,15 +302,16 @@ func (r *Run) armFlush(at time.Time) {
 			due = d
 		}
 	}
-	r.flush = time.AfterFunc(max(due, time.Millisecond), func() {
+	r.stopFlush = r.afterFunc(max(due, time.Millisecond), func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		r.flush = nil
+		r.stopFlush = nil
 		if r.ended {
 			return
 		}
 		now := r.now()
 		r.flushDue(now)
+		// Rearm only for reports still held, by the run's own clock.
 		r.armFlush(now)
 	})
 }
@@ -449,9 +459,9 @@ func (r *Run) End(e End) error {
 		return nil
 	}
 	r.ended = true
-	if r.flush != nil {
-		r.flush.Stop()
-		r.flush = nil
+	if r.stopFlush != nil {
+		r.stopFlush()
+		r.stopFlush = nil
 	}
 	at := r.now()
 	r.flushAll(at)
