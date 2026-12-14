@@ -33,11 +33,45 @@ jobs:
         if: runner.os == 'Windows'
         run: go test ./...
 
+  rust:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - name: A feed the Rust crate writes passes the Go reader
+        shell: bash
+        run: |
+          dir="$(mktemp -d)"
+          STATUS_FEED_DIR="$dir" cargo run -q --example demo
+          (cd .. && go run ./cmd/statusfeed validate "$dir"/*.jsonl)
+      - name: A feed the Go package writes passes the Rust reader
+        shell: bash
+        run: |
+          dir="$(mktemp -d)"
+          (cd .. && STATUSFEED_SAMPLE_DIR="$dir" go test -run TestWriteSampleFeed -count=1 .)
+          cargo run -q --example check -- "$dir"
+      - name: The declared minimum Rust builds it
+        run: rustup toolchain install 1.89 --profile minimal && cargo +1.89 check --all-targets
+
   check:
-    needs: test
+    needs: [test, rust]
     if: always()
     runs-on: ubuntu-slim
     steps:
       # A skipped job counts as passing for a required check, so fail
       # unless every test leg succeeded.
-      - run: test "${{ needs.test.result }}" = success
+      - run: test "${{ needs.test.result }}" = success && test "${{ needs.rust.result }}" = success
