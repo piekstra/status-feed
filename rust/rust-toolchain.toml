@@ -1,0 +1,7 @@
+# The toolchain CI and local builds use, so a new stable release does not
+# change what fmt, clippy and the tests run with. rust-version in Cargo.toml
+# is the oldest Rust the crate supports; CI checks that one separately.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
