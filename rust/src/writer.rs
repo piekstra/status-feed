@@ -22,7 +22,8 @@ type Now = Box<dyn Fn() -> DateTime<Utc> + Send + Sync>;
 type AfterFunc = Box<dyn Fn(Duration, Task) -> Option<Task> + Send + Sync>;
 
 /// Work to run once, as the timer [`Options::with_timer`] installs is given
-/// and returns it.
+/// and returns it. A test hook: unstable, outside the crate's semver
+/// guarantees, and free to change or go away in any release.
 #[doc(hidden)]
 pub type Task = Box<dyn FnOnce() + Send>;
 
@@ -69,14 +70,16 @@ impl Options {
         self
     }
 
-    /// Replaces `std::env::var`, for tests.
+    /// Replaces `std::env::var`. A test hook: unstable, outside the crate's
+    /// semver guarantees, and free to change or go away in any release.
     #[doc(hidden)]
     pub fn with_env(mut self, f: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
         self.getenv = Box::new(f);
         self
     }
 
-    /// Replaces `Utc::now`, for tests.
+    /// Replaces `Utc::now`. A test hook: unstable, outside the crate's
+    /// semver guarantees, and free to change or go away in any release.
     #[doc(hidden)]
     pub fn with_clock(mut self, f: impl Fn() -> DateTime<Utc> + Send + Sync + 'static) -> Self {
         self.now = Box::new(f);
@@ -89,7 +92,9 @@ impl Options {
     /// not start, so the next held report tries again. The run calls it with
     /// its state locked and calls the stop task with nothing locked; the
     /// scheduled task locks the run, so neither closure may run the task
-    /// itself or wait for it. Both may be called from any thread.
+    /// itself or wait for it. Both may be called from any thread. A test
+    /// hook: unstable, outside the crate's semver guarantees, and free to
+    /// change or go away in any release.
     #[doc(hidden)]
     pub fn with_timer(
         mut self,

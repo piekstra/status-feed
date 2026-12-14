@@ -16,6 +16,10 @@
 //!
 //! A host reads each file with [`read_file`] and decides liveness with
 //! [`Feed::condition`] for [`Here::this_host`].
+//!
+//! `Options::with_env`, `with_clock` and `with_timer`, and the `Task` type,
+//! are test hooks hidden from these docs: they are unstable, outside the
+//! crate's semver guarantees, and may change or go away in any release.
 
 use std::collections::BTreeMap;
 
