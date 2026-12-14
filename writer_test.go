@@ -842,8 +842,11 @@ func TestAHereWithNoCheckUsesAlive(t *testing.T) {
 	if c := run(cmd.Process.Pid, at).Condition(here); c != Lost {
 		t.Errorf("an ended process reads %s, want lost", c)
 	}
-	if c := run(os.Getpid(), at.Add(2*futureSlack)).Condition(here); c != Lost {
-		t.Errorf("a run line dated ahead of now reads %s, want lost even for a live pid", c)
+	if c := run(os.Getpid(), at.Add(futureSlack)).Condition(here); c != Running {
+		t.Errorf("a run line exactly futureSlack ahead reads %s, want running", c)
+	}
+	if c := run(os.Getpid(), at.Add(futureSlack+time.Second)).Condition(here); c != Lost {
+		t.Errorf("a run line past futureSlack ahead reads %s, want lost even for a live pid", c)
 	}
 	if c := run(os.Getpid(), at).Condition(Here{Boot: here.Boot, PIDNS: here.PIDNS}); c != Running {
 		t.Errorf("a Here with no Now reads at the current time: %s", c)
