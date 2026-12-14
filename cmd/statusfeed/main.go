@@ -134,7 +134,9 @@ func show(args []string, stdout, stderr io.Writer, isAlive alive, now time.Time)
 			fmt.Fprintf(stderr, "statusfeed: skipping %s: %s\n", safe(f), reason(err))
 			continue
 		}
-		runs = append(runs, shown{file: f, condition: feed.Condition(isAlive, now), feed: feed, now: now})
+		here := statusfeed.ThisHost(now)
+		here.Alive = isAlive
+		runs = append(runs, shown{file: f, condition: feed.Condition(here), feed: feed, now: now})
 	}
 	if *asJSON {
 		out := struct {

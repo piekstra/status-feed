@@ -4,18 +4,36 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"sync"
+	"time"
 )
 
 // hostIdentity is this machine's boot session and, on Linux, this process's
 // pid namespace: what a pid is relative to.
 var hostIdentity = sync.OnceValues(readHostIdentity)
 
-// sameHost reports whether a pid in r can be checked here: a run that names
-// a boot session or pid namespace other than ours, or one we cannot read,
-// was written where its pid means another process.
-func sameHost(r RunInfo) bool {
+// Here is the host reading feeds, as Feed.Condition needs it: the boot
+// session and pid namespace its pids are relative to (as fingerprints, the
+// form a run line carries), how it checks a pid, and the time.
+type Here struct {
+	Boot  string
+	PIDNS string
+	// Alive reports whether a process with pid runs and started no later
+	// than since; Alive (the function) is the one to use.
+	Alive func(pid int, since time.Time) bool
+	Now   time.Time
+}
+
+// ThisHost is Here for the machine and process this runs in, at now.
+func ThisHost(now time.Time) Here {
 	boot, pidns := hostIdentity()
-	return (r.Boot == "" || r.Boot == boot) && (r.PIDNS == "" || r.PIDNS == pidns)
+	return Here{Boot: boot, PIDNS: pidns, Alive: Alive, Now: now}
+}
+
+// sameHost reports whether a pid in r can be checked from h: a run that names
+// a boot session or pid namespace other than h's, or one h cannot read, was
+// written where its pid means another process.
+func (h Here) sameHost(r RunInfo) bool {
+	return (r.Boot == "" || r.Boot == h.Boot) && (r.PIDNS == "" || r.PIDNS == h.PIDNS)
 }
 
 // fingerprint is a short, one-way form of a machine identity: enough to tell

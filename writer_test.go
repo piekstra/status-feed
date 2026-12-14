@@ -554,30 +554,63 @@ func TestABlockedEndKeepsItsWaitUntilItExpires(t *testing.T) {
 }
 
 func TestARunFromAnotherHostIsUnknown(t *testing.T) {
-	line := `{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"r1","app":"x","pid":1,"boot":"another-machine"}` + "\n" +
-		`{"type":"status","t":"2026-12-14T15:02:04Z","id":"g","state":"blocked","kind":"permission"}` + "\n" +
-		`{"type":"action","t":"2026-12-14T15:02:05Z","id":"g","label":"Approve","command":"approve"}` + "\n"
-	feed, err := Read(strings.NewReader(line))
-	if err != nil {
-		t.Fatal(err)
-	}
 	at := time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC)
-	c := feed.Condition(func(int, time.Time) bool { t.Error("a pid from another host is not looked up"); return true }, at)
-	if c != Unknown || len(feed.Live(c, at)) != 1 || len(feed.LiveActions(c, at)) != 1 {
-		t.Errorf("condition %s, live %d, actions %d", c, len(feed.Live(c, at)), len(feed.LiveActions(c, at)))
+	feedWith := func(identity string) *Feed {
+		line := `{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"r1","app":"x","pid":1` + identity + `}` + "\n" +
+			`{"type":"status","t":"2026-12-14T15:02:04Z","id":"g","state":"blocked","kind":"permission"}` + "\n" +
+			`{"type":"action","t":"2026-12-14T15:02:05Z","id":"g","label":"Approve","command":"approve"}` + "\n"
+		feed, err := Read(strings.NewReader(line))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return feed
 	}
-	if c := feed.Condition(nil, at.Add(WaitingLimit)); c != Lost {
+	looked := false
+	alive := func(int, time.Time) bool { looked = true; return true }
+	for _, c := range []struct {
+		name     string
+		identity string
+		here     Here
+		want     Condition
+	}{
+		{"same boot and namespace", `,"boot":"b1","pidns":"n1"`, Here{Boot: "b1", PIDNS: "n1"}, Running},
+		{"another boot session", `,"boot":"b2"`, Here{Boot: "b1", PIDNS: "n1"}, Unknown},
+		{"another pid namespace", `,"pidns":"n2"`, Here{Boot: "b1", PIDNS: "n1"}, Unknown},
+		{"a run naming neither", ``, Here{Boot: "b1", PIDNS: "n1"}, Running},
+		{"a host that cannot read its own", `,"boot":"b1"`, Here{}, Unknown},
+	} {
+		looked = false
+		c.here.Alive, c.here.Now = alive, at
+		feed := feedWith(c.identity)
+		got := feed.Condition(c.here)
+		if got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+		if looked != (c.want == Running) {
+			t.Errorf("%s: pid looked up %v", c.name, looked)
+		}
+		if got == Unknown && (len(feed.Live(got, at)) != 1 || len(feed.LiveActions(got, at)) != 1) {
+			t.Errorf("%s: an unknown run shows its records and actions", c.name)
+		}
+	}
+	if c := feedWith(`,"boot":"b2"`).Condition(Here{Boot: "b1", Now: at.Add(WaitingLimit)}); c != Lost {
 		t.Errorf("an unknown run whose last line is older than WaitingLimit is %s, want lost", c)
 	}
-	r, _ := Start(Options{App: "x", Getenv: env(map[string]string{EnvDir: t.TempDir()})})
-	boot, pidns := hostIdentity()
-	if (runtime.GOOS == "darwin" || runtime.GOOS == "linux") && boot == "" {
-		t.Error("this host names no boot session")
+}
+
+func TestHostIdentityIsReadableHere(t *testing.T) {
+	h := ThisHost(time.Now())
+	switch {
+	case runtime.GOOS != "darwin" && runtime.GOOS != "linux":
+		t.Skip("no boot session to read on " + runtime.GOOS)
+	case h.Boot == "":
+		t.Skip("this environment hides its boot session")
+	case runtime.GOOS == "linux" && h.PIDNS == "":
+		t.Skip("this environment hides its pid namespace")
 	}
-	if runtime.GOOS == "linux" && pidns == "" {
-		t.Error("this host names no pid namespace")
+	if len(h.Boot) != 16 {
+		t.Errorf("boot fingerprint %q is not 16 hex digits", h.Boot)
 	}
-	r.End(End{State: Done, Msg: "ok"})
 }
 
 func TestReaderCapsLinksActionsAndNotes(t *testing.T) {
@@ -618,7 +651,7 @@ func TestAWriterKeepsToWhatAReaderKeeps(t *testing.T) {
 	var skipped int
 	count := func(err error) {
 		var tr *TruncatedError
-		if errors.As(err, &tr) && tr.Budget {
+		if errors.As(err, &tr) && tr.Limit != "" && tr.LimitN > 0 && strings.Contains(tr.Error(), "a run keeps at most") {
 			skipped++
 		}
 	}
@@ -647,16 +680,78 @@ func TestAWriterKeepsToWhatAReaderKeeps(t *testing.T) {
 	}
 }
 
-func TestAFutureDatedRunFromAnotherHostIsLost(t *testing.T) {
-	at := time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC)
-	line := `{"type":"run","t":"2026-12-14T15:00:00.000Z","feed":"1.0","run":"r1","app":"x","pid":1,"boot":"elsewhere"}` + "\n" +
-		`{"type":"status","t":"2099-01-01T00:00:00Z","state":"working"}` + "\n" +
-		`{"type":"status","t":"2100-01-01T00:00:00Z","state":"bogus"}` + "\n"
-	feed, err := Read(strings.NewReader(line))
-	if err != nil {
-		t.Fatal(err)
+func TestAtTheCountsKnownItemsStillUpdateAndAClearFreesRoom(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir}), Now: func() time.Time { at = at.Add(2 * time.Second); return at }})
+	for i := range MaxRecords {
+		r.Status(Record{ID: fmt.Sprintf("s/%d", i), State: Working})
 	}
-	if c := feed.Condition(nil, at); c != Lost {
-		t.Errorf("a run dated far ahead of the reader's clock is %s, want lost", c)
+	for i := range MaxLinks {
+		r.Link(Link{Label: fmt.Sprintf("l%d", i), URL: "https://example.com"})
+	}
+	for i := range MaxActions {
+		r.Action(Action{ID: fmt.Sprintf("a%d", i), Label: "x", Command: "c"})
+	}
+	if err := r.Status(Record{ID: "s/0", State: Done}); err != nil {
+		t.Errorf("a known record at the cap: %v", err)
+	}
+	if err := r.Link(Link{Label: "l0", URL: "https://example.com/new"}); err != nil {
+		t.Errorf("a known link at the cap: %v", err)
+	}
+	if err := r.Action(Action{ID: "a0", Label: "x", Command: "replaced"}); err != nil {
+		t.Errorf("a known action at the cap: %v", err)
+	}
+	if err := r.Status(Record{ID: "t", State: Working}); err == nil {
+		t.Error("a new record at the cap is skipped")
+	}
+	r.Status(Record{ID: "s", State: Clear})
+	if err := r.Status(Record{ID: "t", State: Working}); err != nil {
+		t.Errorf("a clear frees room: %v", err)
+	}
+	r.End(End{State: Done, Msg: "ok"})
+}
+
+func TestAHeldReportIsWrittenWithoutAnotherCall(t *testing.T) {
+	dir := t.TempDir()
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir})})
+	r.Status(Record{ID: "api", State: Working, Msg: "Dispatching"})
+	r.Status(Record{ID: "api", State: Working, Msg: "Waiting for the workflow"}) // held
+	time.Sleep(ProgressEvery + 300*time.Millisecond)
+	feed, _ := ReadFile(one(t, dir))
+	if len(feed.Records) != 1 || feed.Records[0].Msg != "Waiting for the workflow" {
+		t.Errorf("the held report reached the file on its own: %+v", feed.Records)
+	}
+	r.End(End{State: Done, Msg: "ok"})
+}
+
+func TestFutureDatedLinesCannotKeepARunLive(t *testing.T) {
+	at := time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC)
+	elsewhere := Here{Boot: "b1", Now: at}
+	read := func(lines ...string) *Feed {
+		feed, err := Read(strings.NewReader(`{"type":"run","t":"2026-12-14T15:00:00.000Z","feed":"1.0","run":"r1","app":"x","pid":1,"boot":"b2"}` + "\n" + strings.Join(lines, "\n") + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return feed
+	}
+	// An ignored line, however dated, neither keeps the run nor ends it.
+	kept := `{"type":"status","t":"2026-12-14T15:59:00Z","state":"working"}`
+	ignored := `{"type":"status","t":"2100-01-01T00:00:00Z","state":"bogus"}`
+	if c := read(kept, ignored).Condition(elsewhere); c != Unknown {
+		t.Errorf("an ignored future line moved the run to %s", c)
+	}
+	at1 := at.Add(futureSlack)
+	if c := read(fmt.Sprintf(`{"type":"status","t":%q,"state":"working"}`, stamp(at1))).Condition(elsewhere); c != Unknown {
+		t.Errorf("a line exactly futureSlack ahead is %s, want unknown", c)
+	}
+	if c := read(fmt.Sprintf(`{"type":"status","t":%q,"state":"working"}`, stamp(at1.Add(time.Second)))).Condition(elsewhere); c != Lost {
+		t.Errorf("a line past futureSlack ahead is %s, want lost", c)
+	}
+	end := read(`{"type":"status","t":"2026-12-14T15:00:01Z","id":"g","state":"blocked","kind":"permission"}`,
+		`{"type":"action","t":"2026-12-14T15:00:02Z","id":"g","label":"Approve","command":"approve"}`,
+		`{"type":"end","t":"2099-01-01T00:00:00Z","exit":0,"state":"blocked","kind":"permission","msg":"waits"}`)
+	if end.Waiting(at) || len(end.LiveActions(Ended, at)) != 0 {
+		t.Error("an end dated far ahead keeps no wait live")
 	}
 }

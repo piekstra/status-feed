@@ -414,26 +414,27 @@ const (
 // before its times are not trusted.
 const futureSlack = time.Hour
 
-// Condition says how the run stands at now. alive reports whether a process
-// with pid runs and started no later than since; a host checks the start
-// time so a reused pid does not count. A run written in another boot session
-// or pid namespace is Unknown rather than checked against the wrong process,
-// and Lost once WaitingLimit has passed since its last line, since nothing
-// here can tell it is still running.
-func (f *Feed) Condition(alive func(pid int, since time.Time) bool, now time.Time) Condition {
+// Condition says how the run stands for h, usually ThisHost(time.Now()). A
+// run written in h's boot session and pid namespace is Running while h.Alive
+// finds its process, which checks the start time so a reused pid does not
+// count. One written elsewhere is Unknown rather than checked against the
+// wrong process, and Lost once WaitingLimit has passed since its last kept
+// line, or at once when that line is dated more than an hour ahead of h.Now,
+// since nothing here can tell it is still running.
+func (f *Feed) Condition(h Here) Condition {
 	if f.End != nil {
 		return Ended
 	}
-	if !sameHost(f.Run) {
+	if !h.sameHost(f.Run) {
 		// A last line dated well ahead of now cannot be trusted to bound the
 		// run, so it cannot keep the run unknown either.
-		if f.last.After(now.Add(futureSlack)) || now.Sub(f.last) > WaitingLimit {
+		if f.last.After(h.Now.Add(futureSlack)) || h.Now.Sub(f.last) > WaitingLimit {
 			return Lost
 		}
 		return Unknown
 	}
 	since, _ := time.Parse(time.RFC3339Nano, f.Run.T)
-	if alive(f.Run.PID, since) {
+	if h.Alive != nil && h.Alive(f.Run.PID, since) {
 		return Running
 	}
 	return Lost
@@ -460,13 +461,16 @@ func (f *Feed) Live(c Condition, now time.Time) []Record {
 // Waiting reports whether the run ended blocked and its wait is still live
 // at now: the program exited while the work it ran waits on a person, so its
 // blocked records stay live until the end's expires, and never past
-// WaitingLimit after the end, whatever expires says.
+// WaitingLimit after the end, whatever expires says. An end dated more than
+// an hour ahead of now keeps no wait live.
 func (f *Feed) Waiting(now time.Time) bool {
 	if f.End == nil || f.End.State != Blocked {
 		return false
 	}
 	ended, err := time.Parse(time.RFC3339Nano, f.End.T)
-	if err != nil {
+	// An end dated well ahead of now cannot bound the wait, so it does not
+	// keep one live.
+	if err != nil || ended.After(now.Add(futureSlack)) {
 		return false
 	}
 	until := ended.Add(WaitingLimit)

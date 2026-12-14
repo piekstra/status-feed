@@ -69,6 +69,9 @@ type Run struct {
 	links   map[string]string
 	actions map[string]bool
 	notes   int
+	// flush writes held reports a second after they were held, so one is
+	// never left waiting on a call that does not come.
+	flush *time.Timer
 }
 
 // Start begins a run. It opens the run's file when STATUS_FEED_DIR names a
@@ -199,8 +202,8 @@ func (r *Run) ChildEnv(env []string) []string {
 // Status reports a record. It replaces the record with the same ID; Clear
 // removes it and every record beneath it. Text is cleaned to fit. A report
 // that keeps the record's state and kind is written at most once a
-// ProgressEvery: the latest one waits and goes in with the next call after
-// that, or before the end line. Past WriterBudget only changes of state or
+// ProgressEvery: the latest one waits and goes in when its second is up,
+// written by a timer if no other call comes, and before the end line. Past WriterBudget only changes of state or
 // kind are written.
 func (r *Run) Status(rec Record) error {
 	if rec.State != Clear {
@@ -223,7 +226,7 @@ func (r *Run) Status(rec Record) error {
 	} else if r.hold(rec, at) {
 		return nil
 	} else if _, known := r.last[rec.ID]; !known && len(r.last) >= MaxRecords {
-		return r.overCount("status")
+		return r.overCount("status", "records", MaxRecords)
 	}
 	return r.writeStatus(rec, at)
 }
@@ -231,8 +234,8 @@ func (r *Run) Status(rec Record) error {
 // overCount records and returns a skip for a line past what a reader keeps:
 // MaxRecords records at once, MaxLinks links, MaxActions actions, MaxNotes
 // notes. The caller holds mu.
-func (r *Run) overCount(kind string) error {
-	skip := &TruncatedError{Kind: kind, Skipped: true, Budget: true}
+func (r *Run) overCount(kind, limit string, n int) error {
+	skip := &TruncatedError{Kind: kind, Skipped: true, Limit: limit, LimitN: n}
 	r.err = skip
 	return skip
 }
@@ -272,9 +275,35 @@ func (r *Run) hold(rec Record, at time.Time) bool {
 	}
 	if at.Sub(r.lastAt[rec.ID]) < ProgressEvery {
 		r.pending[rec.ID] = rec
+		r.armFlush(at)
 		return true
 	}
 	return false
+}
+
+// armFlush starts the timer that writes held reports when the earliest is
+// due, if it is not running; the caller holds mu.
+func (r *Run) armFlush(at time.Time) {
+	if r.flush != nil || len(r.pending) == 0 {
+		return
+	}
+	due := ProgressEvery
+	for id := range r.pending {
+		if d := r.lastAt[id].Add(ProgressEvery).Sub(at); d < due {
+			due = d
+		}
+	}
+	r.flush = time.AfterFunc(max(due, time.Millisecond), func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.flush = nil
+		if r.ended {
+			return
+		}
+		now := r.now()
+		r.flushDue(now)
+		r.armFlush(now)
+	})
 }
 
 // flushDue writes held reports whose wait is over; the caller holds mu.
@@ -346,7 +375,7 @@ func (r *Run) Link(l Link) error {
 		key = l.ID + "\x00\x00" + l.Label
 	}
 	if _, known := r.links[key]; !known && len(r.links) >= MaxLinks {
-		return r.overCount("link")
+		return r.overCount("link", "links", MaxLinks)
 	}
 	l.T = stamp(at)
 	err := r.write("link", l)
@@ -369,7 +398,7 @@ func (r *Run) Action(a Action) error {
 	at := r.now()
 	r.flushDue(at)
 	if !r.actions[a.ID] && len(r.actions) >= MaxActions {
-		return r.overCount("action")
+		return r.overCount("action", "actions", MaxActions)
 	}
 	a.T = stamp(at)
 	err := r.write("action", a)
@@ -394,7 +423,7 @@ func (r *Run) Note(n Note) error {
 	at := r.now()
 	r.flushDue(at)
 	if r.notes >= MaxNotes {
-		return r.overCount("note")
+		return r.overCount("note", "notes", MaxNotes)
 	}
 	n.T = stamp(at)
 	r.notes++
@@ -420,6 +449,10 @@ func (r *Run) End(e End) error {
 		return nil
 	}
 	r.ended = true
+	if r.flush != nil {
+		r.flush.Stop()
+		r.flush = nil
+	}
 	at := r.now()
 	r.flushAll(at)
 	e.T = stamp(at)
@@ -447,10 +480,17 @@ type TruncatedError struct {
 	// Budget says the line was skipped because the file is past
 	// WriterBudget, not because the line itself is too long.
 	Budget bool
+	// Limit names the count the run already holds the most of (records,
+	// links, actions or notes), LimitN being that most, when the line was
+	// skipped to keep to what a reader keeps.
+	Limit  string
+	LimitN int
 }
 
 func (e *TruncatedError) Error() string {
 	switch {
+	case e.Limit != "":
+		return fmt.Sprintf("statusfeed: a run keeps at most %d %s; %s line skipped", e.LimitN, e.Limit, e.Kind)
 	case e.Budget:
 		return fmt.Sprintf("statusfeed: the feed is past its %d-byte budget; %s line skipped", WriterBudget, e.Kind)
 	case e.Skipped:
