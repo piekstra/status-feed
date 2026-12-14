@@ -19,6 +19,12 @@
       "kind": "permission",
       "title": "Gate",
       "t": "2026-12-14T15:03:05.000Z"
+    },
+    {
+      "id": "u",
+      "state": "working",
+      "msg": "an unknown key is not checked",
+      "t": "2026-12-14T15:03:08.500Z"
     }
   ],
   "links": [],
@@ -62,7 +68,7 @@
       "reason": "command is not one line within its limit, or holds control, bidirectional or invisible characters"
     },
     {
-      "line": 10,
+      "line": 11,
       "reason": "outcome verdict is over 256 bytes or holds control characters"
     }
   ]

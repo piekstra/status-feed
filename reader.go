@@ -17,6 +17,11 @@ import (
 // read; SPEC.md has a host ignore such a file.
 var ErrNotFeed = errors.New("statusfeed: not a status feed")
 
+// ErrRefused means ReadFile would not open a path SPEC.md has hosts ignore:
+// a symbolic link, something other than a regular file, or a file another
+// user owns.
+var ErrRefused = errors.New("statusfeed: refused to open")
+
 // Problem is a line a reader ignored because it broke a rule.
 type Problem struct {
 	Line   int    `json:"line"`

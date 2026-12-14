@@ -15,7 +15,7 @@ func openNoFollow(path string) (*os.File, error) {
 		return nil, err
 	}
 	if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("statusfeed: %q is not a regular file", path)
+		return nil, fmt.Errorf("%w: not a regular file", ErrRefused)
 	}
 	return os.Open(path)
 }

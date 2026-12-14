@@ -18,6 +18,7 @@ import (
 	"time"
 
 	statusfeed "github.com/piekstra/status-feed"
+	"github.com/piekstra/status-feed/osc7501"
 )
 
 const usage = `statusfeed shows and validates status feeds (see SPEC.md).
@@ -75,19 +76,17 @@ func show(args []string, stdout, stderr io.Writer) int {
 	}
 	files, err := feedFiles(path)
 	if err != nil {
-		fmt.Fprintf(stderr, "statusfeed: %v\n", err)
+		fmt.Fprintf(stderr, "statusfeed: %s: %s\n", safe(path), reason(err))
 		return 1
 	}
 	var runs []shown
 	for _, f := range files {
 		feed, err := statusfeed.ReadFile(f)
-		if errors.Is(err, statusfeed.ErrNotFeed) {
-			fmt.Fprintf(stderr, "statusfeed: skipping %s: %s\n", safe(f), strings.TrimPrefix(err.Error(), "statusfeed: "))
-			continue
-		}
 		if err != nil {
-			fmt.Fprintf(stderr, "statusfeed: %v\n", err)
-			return 1
+			// One unreadable file never hides the others, and its name,
+			// which whoever writes in the directory chose, is escaped.
+			fmt.Fprintf(stderr, "statusfeed: skipping %s: %s\n", safe(f), reason(err))
+			continue
 		}
 		runs = append(runs, shown{File: f, Condition: feed.Condition(alive), Feed: feed})
 	}
@@ -149,15 +148,24 @@ func show(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// safe quotes a file name that holds control characters, since names in a
-// feed directory are chosen by whoever writes there.
+// safe quotes a file name that holds control or bidirectional characters,
+// since names in a feed directory are chosen by whoever writes there.
 func safe(name string) string {
 	for _, r := range name {
-		if r < 0x20 || (r >= 0x7f && r <= 0x9f) || (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) {
+		if osc7501.Control(r) || osc7501.Bidi(r) {
 			return strconv.Quote(name)
 		}
 	}
 	return name
+}
+
+// reason is err without the path an *os.PathError repeats.
+func reason(err error) string {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return pe.Op + ": " + pe.Err.Error()
+	}
+	return strings.TrimPrefix(err.Error(), "statusfeed: ")
 }
 
 func render(w io.Writer, r shown, pad string) {
@@ -230,7 +238,7 @@ func validate(args []string, stdout, stderr io.Writer) int {
 	for _, f := range args {
 		feed, err := readLines(f)
 		if err != nil {
-			fmt.Fprintf(stdout, "%s: %v\n", safe(f), err)
+			fmt.Fprintf(stdout, "%s: %s\n", safe(f), reason(err))
 			bad = true
 			continue
 		}

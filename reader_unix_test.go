@@ -3,6 +3,8 @@
 package statusfeed
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -18,10 +20,23 @@ func TestReadFileRefusesAFIFOWithoutBlocking(t *testing.T) {
 	go func() { _, err := ReadFile(path); done <- err }()
 	select {
 	case err := <-done:
-		if err == nil {
-			t.Fatal("a FIFO is not a feed")
+		if !errors.Is(err, ErrRefused) {
+			t.Fatalf("a FIFO: %v, want ErrRefused", err)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("ReadFile blocked on a FIFO")
+	}
+}
+
+func TestReadFileRefusesASymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	os.WriteFile(target, []byte(`{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"r1","app":"x","pid":1}`+"\n"), 0o600)
+	link := filepath.Join(dir, "r1.jsonl")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skip(err)
+	}
+	if _, err := ReadFile(link); !errors.Is(err, ErrRefused) {
+		t.Errorf("a symlink: %v, want ErrRefused", err)
 	}
 }

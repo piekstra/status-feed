@@ -3,6 +3,7 @@
 package statusfeed
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"syscall"
@@ -13,6 +14,9 @@ import (
 // FIFO put in its place cannot hang the reader.
 func openNoFollow(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, fmt.Errorf("%w: a symbolic link", ErrRefused)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -23,11 +27,11 @@ func openNoFollow(path string) (*os.File, error) {
 	}
 	if !st.Mode().IsRegular() {
 		f.Close()
-		return nil, fmt.Errorf("statusfeed: %q is not a regular file", path)
+		return nil, fmt.Errorf("%w: not a regular file", ErrRefused)
 	}
 	if sys, ok := st.Sys().(*syscall.Stat_t); ok && int(sys.Uid) != os.Getuid() {
 		f.Close()
-		return nil, fmt.Errorf("statusfeed: %q belongs to another user", path)
+		return nil, fmt.Errorf("%w: another user's file", ErrRefused)
 	}
 	return f, nil
 }

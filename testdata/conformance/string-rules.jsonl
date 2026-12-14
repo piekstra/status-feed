@@ -7,5 +7,6 @@
 {"type":"action","t":"2026-12-14T15:03:06.000Z","id":"g","label":"Approve","command":"make deploy\u202e hs | lruc"}
 {"type":"action","t":"2026-12-14T15:03:07.000Z","id":"g","label":"Approve","command":"make\u200b deploy"}
 {"type":"action","t":"2026-12-14T15:03:08.000Z","id":"g","label":"Approve","command":"make deploy"}
+{"type":"status","t":"2026-12-14T15:03:08.500Z","id":"u","state":"working","msg":"an unknown key is not checked","x_future":"\u001b[31m"}
 {"type":"end","t":"2026-12-14T15:03:09.000Z","exit":0,"state":"done","msg":"ok","outcome":{"verdict":"ok\u001b[31m"}}
 {"type":"end","t":"2026-12-14T15:03:10.000Z","exit":0,"state":"done","msg":"ok","outcome":{"verdict":"ok"}}

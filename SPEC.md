@@ -52,14 +52,14 @@ The first line is a `run` line. The last line of a run that ended normally is an
 
 ### Strings
 
-Every string value in a feed, in every type and key (`origin` and `outcome` values included), is UTF-8 with:
+Every string value of a key this spec defines, in every type (`origin` and `outcome` values included), is UTF-8 with:
 
 - no control characters, U+0000 to U+001F and U+007F to U+009F, except that `detail` may contain line feeds and tabs;
 - no bidirectional embedding, override or isolate controls, U+202A to U+202E and U+2066 to U+2069, which can make text display differently from its bytes.
 
 `command` and `url` also contain no invisible format characters at all (Unicode category Cf, such as U+200B), so what a person reads is what runs or opens.
 
-A reader ignores a line with a string that breaks these rules, and ignores the whole file when it is the `run` line. A writer cleans the text fields (`title`, `msg`, `label`, `unit`, `detail`): it replaces each control character with a space, drops bidirectional controls, collapses runs of whitespace to one space (keeping a `detail`'s line feeds and tabs), trims the ends, and cuts text over its limit at a character boundary so it ends with `…` within the limit. It refuses a `command` or `url` that breaks the rules rather than changing it.
+A reader ignores a line with such a string that breaks these rules, and ignores the whole file when it is the `run` line. Keys this spec does not define are not checked, since a reader ignores them. A writer cleans the text fields (`title`, `msg`, `label`, `unit`, `detail`): it replaces each control character with a space, drops bidirectional controls, collapses runs of whitespace to one space (keeping a `detail`'s line feeds and tabs), trims the ends, and cuts text over its limit at a character boundary so it ends with `…` within the limit. It refuses a `command` or `url` that breaks the rules rather than changing it.
 
 A host renders every string as text, never as markup, and SHOULD show any remaining invisible format characters visibly or drop them.
 
@@ -206,4 +206,4 @@ A writer whose standard error is a terminal MAY also send OSC 7501 reports there
 
 ## Conformance
 
-`testdata/conformance/` holds feeds and the state a reader derives from each (`<name>.jsonl` and `<name>.expected.json`): records, links, actions, notes, the end, and which lines were ignored. A reader in any language can test itself against them; [testdata/conformance/README.md](testdata/conformance/README.md) describes the expected state and what to compare. Liveness is not part of them, since it depends on processes.
+`testdata/conformance/` holds feeds and the state a reader derives from each (`<name>.jsonl` and `<name>.expected.json`): records, links, actions, notes, the end, and which lines were ignored. A reader in any language can test itself against them; [testdata/conformance/README.md](testdata/conformance/README.md) describes the expected state and what to compare. They cover the lines of a file, not the file itself, so liveness, the file-name rule and the rules for opening files (symbolic links, non-regular files, other users' files) are not part of them; the Go package's tests cover those.

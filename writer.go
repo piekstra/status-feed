@@ -32,8 +32,10 @@ type Options struct {
 	Terminal io.Writer
 	// ExportParent sets STATUS_FEED_PARENT to this run in the process's own
 	// environment once the feed opens, so every child started afterwards
-	// inherits it and a host shows that child's run under this one. Without
-	// it, pass ChildEnv's environment to each child that should nest.
+	// inherits it and a host shows that child's run under this one; End puts
+	// the variable back. It changes process-wide state, so prefer ChildEnv,
+	// and do not use it while other goroutines start processes or read the
+	// environment for another purpose.
 	ExportParent bool
 
 	// Getenv and Now replace os.Getenv and time.Now, for tests.
@@ -61,7 +63,7 @@ type Run struct {
 // directory, and otherwise writes no feed. It returns an error only for
 // options no run may have.
 func Start(o Options) (*Run, error) {
-	if !ValidApp(o.App) {
+	if !validApp(o.App) {
 		return nil, fmt.Errorf("statusfeed: app %q is outside [A-Za-z0-9_.+-]{1,32}", o.App)
 	}
 	getenv := o.Getenv
@@ -101,8 +103,8 @@ func Start(o Options) (*Run, error) {
 		Feed:    Version,
 		Run:     r.id,
 		App:     o.App,
-		Version: Clean(o.Version, MaxVersion),
-		Title:   Clean(o.Title, MaxTitle),
+		Version: clean(o.Version, MaxVersion),
+		Title:   clean(o.Title, MaxTitle),
 		PID:     os.Getpid(),
 		T:       stamp(start),
 	}
@@ -114,7 +116,7 @@ func Start(o Options) (*Run, error) {
 			if info.Origin == nil {
 				info.Origin = map[string]string{}
 			}
-			info.Origin[k] = Clean(v, MaxOrigin)
+			info.Origin[k] = clean(v, MaxOrigin)
 		}
 	}
 	r.mu.Lock()
@@ -184,9 +186,9 @@ func (r *Run) ChildEnv(env []string) []string {
 // removes it and every record beneath it. Text is cleaned to fit.
 func (r *Run) Status(rec Record) error {
 	if rec.State != Clear {
-		rec.Title = Clean(rec.Title, MaxTitle)
-		rec.Msg = Clean(rec.Msg, MaxMsg)
-		rec.Unit = Clean(rec.Unit, MaxUnit)
+		rec.Title = clean(rec.Title, MaxTitle)
+		rec.Msg = clean(rec.Msg, MaxMsg)
+		rec.Unit = clean(rec.Unit, MaxUnit)
 	}
 	if err := checkRecord(rec); err != nil {
 		return fmt.Errorf("statusfeed: %w", err)
@@ -210,7 +212,7 @@ func (r *Run) Status(rec Record) error {
 
 // Link records a place to look, for the record l.ID or the whole run.
 func (r *Run) Link(l Link) error {
-	l.Label = Clean(l.Label, MaxTitle)
+	l.Label = clean(l.Label, MaxTitle)
 	if err := checkLink(l); err != nil {
 		return fmt.Errorf("statusfeed: %w", err)
 	}
@@ -226,7 +228,7 @@ func (r *Run) Link(l Link) error {
 // Action records what would unblock the record a.ID. Its command must be one
 // line the user can run exactly as shown.
 func (r *Run) Action(a Action) error {
-	a.Label = Clean(a.Label, MaxTitle)
+	a.Label = clean(a.Label, MaxTitle)
 	if err := checkAction(a); err != nil {
 		return fmt.Errorf("statusfeed: %w", err)
 	}
@@ -241,9 +243,9 @@ func (r *Run) Action(a Action) error {
 
 // Note records a milestone or a diagnostic.
 func (r *Run) Note(n Note) error {
-	n.Msg = Clean(n.Msg, MaxMsg)
-	n.Detail = CleanDetail(n.Detail, MaxDetail)
-	n.File = Clean(n.File, MaxFile)
+	n.Msg = clean(n.Msg, MaxMsg)
+	n.Detail = cleanDetail(n.Detail, MaxDetail)
+	n.File = clean(n.File, MaxFile)
 	if err := checkNote(n); err != nil {
 		return fmt.Errorf("statusfeed: %w", err)
 	}
@@ -256,11 +258,13 @@ func (r *Run) Note(n Note) error {
 	return nil
 }
 
-// End writes the run's last line and closes its file. Call it just before
+// End writes the run's last line and closes its file. An error from
+// checking e means nothing was written and the run is still open; a
+// *TruncatedError means the run ended with some outcome keys left out. Call it just before
 // the program exits: State Done when it did what it was asked, Error when it
 // failed, Idle when it was interrupted. Later calls do nothing.
 func (r *Run) End(e End) error {
-	e.Msg = Clean(e.Msg, MaxMsg)
+	e.Msg = clean(e.Msg, MaxMsg)
 	if err := checkEnd(e); err != nil {
 		return fmt.Errorf("statusfeed: %w", err)
 	}
@@ -281,6 +285,21 @@ func (r *Run) End(e End) error {
 		r.restore()
 	}
 	return cutErr
+}
+
+// TruncatedError says a line was written shorter than given, to stay under
+// MaxLine: a note's detail was cut, or an end's outcome lost the keys in
+// Dropped. The line was written; an End that returns it has ended the run.
+type TruncatedError struct {
+	Kind    string   // "note" or "end"
+	Dropped []string // outcome keys left out of an end
+}
+
+func (e *TruncatedError) Error() string {
+	if e.Kind == "end" {
+		return fmt.Sprintf("statusfeed: end line over %d bytes; dropped outcome keys %s", MaxLine, strings.Join(e.Dropped, ", "))
+	}
+	return fmt.Sprintf("statusfeed: %s line over %d bytes; shortened it", e.Kind, MaxLine)
 }
 
 // write appends one line; the caller holds mu. A failed write ends the feed
@@ -321,9 +340,9 @@ func encode(kind string, v any) ([]byte, error) {
 		if len(line) <= MaxLine {
 			switch {
 			case len(dropped) > 0:
-				return line, fmt.Errorf("statusfeed: end line over %d bytes; dropped outcome keys %s", MaxLine, strings.Join(dropped, ", "))
+				return line, &TruncatedError{Kind: "end", Dropped: dropped}
 			case shortened:
-				return line, fmt.Errorf("statusfeed: note line over %d bytes; shortened its detail", MaxLine)
+				return line, &TruncatedError{Kind: "note"}
 			}
 			return line, nil
 		}

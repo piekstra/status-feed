@@ -1,6 +1,6 @@
 # Conformance fixtures
 
-Each `<name>.jsonl` is a feed. Its name says what it tests, so it is exempt from the rule that a file is named after its run id: read the fixtures from their contents. `<name>.expected.json` is the state a reader derives from it under [SPEC.md](../../SPEC.md)'s "Reading a feed" rules, without liveness, which depends on processes.
+Each `<name>.jsonl` is a feed. Its name says what it tests, so it is exempt from the rule that a file is named after its run id: read the fixtures from their contents. The fixtures cover a file's lines only; the file-name rule and the rules for opening files are tested in the Go package (`writer_test.go`, `reader_unix_test.go`). `<name>.expected.json` is the state a reader derives from it under [SPEC.md](../../SPEC.md)'s "Reading a feed" rules, without liveness, which depends on processes.
 
 ## The expected state
 
@@ -14,16 +14,16 @@ Any other file expects:
 
 | Key | Value |
 |---|---|
-| `run` | The `run` line's keys as written |
-| `records` | The records left after every `status` line, sorted by `id` in byte order, the root record (no `id`) first. Each is the record's last `status` line as written, `type` left out |
+| `run` | The `run` line's keys |
+| `records` | The records left after every `status` line, sorted by `id` in byte order, the root record (no `id`) first. Each is the record's last `status` line |
 | `links` | Links in the order each was first added; a replacing link takes the place of the one it replaces |
 | `actions` | The latest action per `id`, in the order each `id` first had one |
 | `notes` | Notes in line order |
-| `end` | The `end` line, `type` left out, or `null` |
+| `end` | The `end` line, or `null` |
 | `ignored` | Every line ignored for breaking a rule: `{"line": <1-based>, "reason": "<why>"}`, in line order. Lines of unknown types are not listed, except after an `end`, where every line is listed |
 | `partial` | `true` when the last line had no line feed and was left unread; absent otherwise |
 
-Only keys SPEC.md defines appear: a key it does not define is dropped, from `run` and every entry. Optional keys a line did not carry, or carried as `null` or an empty string, are absent. `t` stays on every entry as written.
+Only keys SPEC.md defines appear, and never `type`: a key it does not define is dropped, from `run` and every entry. Optional keys a line did not carry, or carried as `null` or an empty string, are absent. `t` stays on every entry as written.
 
 ## What to compare
 

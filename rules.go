@@ -24,18 +24,18 @@ var (
 	outcomeID = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
 )
 
-// ValidID reports whether id is a record id; the empty id is the root.
-func ValidID(id string) bool { return osc7501.ValidID(id) }
+// validID reports whether id is a record id; the empty id is the root.
+func validID(id string) bool { return osc7501.ValidID(id) }
 
-// ValidApp reports whether app fits OSC 7501's app grammar.
-func ValidApp(app string) bool { return osc7501.ValidName(app) }
+// validApp reports whether app fits OSC 7501's app grammar.
+func validApp(app string) bool { return osc7501.ValidName(app) }
 
 // ValidRunID reports whether id can name a run and its file.
 func ValidRunID(id string) bool { return runID.MatchString(id) }
 
-// ValidURL reports whether u is an absolute http or https URL within the
+// validURL reports whether u is an absolute http or https URL within the
 // length limit, with no control, bidirectional or invisible characters.
-func ValidURL(u string) bool {
+func validURL(u string) bool {
 	if u == "" || !commandOK(u, MaxURL) {
 		return false
 	}
@@ -43,13 +43,13 @@ func ValidURL(u string) bool {
 	return err == nil && (p.Scheme == "https" || p.Scheme == "http") && p.Host != ""
 }
 
-// Clean makes s fit a one-line text field: control characters become
+// clean makes s fit a one-line text field: control characters become
 // spaces, bidirectional controls are dropped, whitespace collapses, and
 // text over limit bytes is cut to end in an ellipsis.
-func Clean(s string, limit int) string { return osc7501.Clean(s, limit) }
+func clean(s string, limit int) string { return osc7501.Clean(s, limit) }
 
-// CleanDetail is Clean for a note's detail, which keeps line feeds and tabs.
-func CleanDetail(s string, limit int) string {
+// cleanDetail is clean for a note's detail, which keeps line feeds and tabs.
+func cleanDetail(s string, limit int) string {
 	s = strings.ToValidUTF8(s, "�")
 	s = strings.Map(func(r rune) rune {
 		switch {
@@ -108,7 +108,7 @@ func checkRun(r RunInfo) error {
 		return fmt.Errorf("feed major version %s is not one this reader knows", major)
 	case !ValidRunID(r.Run):
 		return fmt.Errorf("run %q is not a run id", r.Run)
-	case !ValidApp(r.App):
+	case !validApp(r.App):
 		return fmt.Errorf("app %q is outside [A-Za-z0-9_.+-]{1,32}", r.App)
 	case r.PID <= 0:
 		return errors.New("pid is missing")
@@ -130,7 +130,7 @@ func checkRun(r RunInfo) error {
 
 // checkRecord applies the status rules.
 func checkRecord(r Record) error {
-	if !ValidID(r.ID) {
+	if !validID(r.ID) {
 		return fmt.Errorf("id %q is not a record id", r.ID)
 	}
 	switch r.State {
@@ -184,13 +184,13 @@ func checkRecord(r Record) error {
 
 func checkLink(l Link) error {
 	switch {
-	case !ValidID(l.ID):
+	case !validID(l.ID):
 		return fmt.Errorf("id %q is not a record id", l.ID)
 	case l.Rel != "" && !relToken.MatchString(l.Rel):
 		return fmt.Errorf("rel %q is outside [a-z0-9_-]{1,32}", l.Rel)
 	case l.Label == "" || !textOK(l.Label, MaxTitle, false):
 		return errors.New("label is missing, over its limit or holds control characters")
-	case !ValidURL(l.URL):
+	case !validURL(l.URL):
 		return errors.New("url is not an absolute http or https URL")
 	}
 	return nil
@@ -198,7 +198,7 @@ func checkLink(l Link) error {
 
 func checkAction(a Action) error {
 	switch {
-	case !ValidID(a.ID):
+	case !validID(a.ID):
 		return fmt.Errorf("id %q is not a record id", a.ID)
 	case a.Label == "" || !textOK(a.Label, MaxTitle, false):
 		return errors.New("label is missing, over its limit or holds control characters")
@@ -206,7 +206,7 @@ func checkAction(a Action) error {
 		return errors.New("an action needs a command or a url")
 	case a.Command != "" && !commandOK(a.Command, MaxCommand):
 		return errors.New("command is not one line within its limit, or holds control, bidirectional or invisible characters")
-	case a.URL != "" && !ValidURL(a.URL):
+	case a.URL != "" && !validURL(a.URL):
 		return errors.New("url is not an absolute http or https URL")
 	}
 	return nil
@@ -214,7 +214,7 @@ func checkAction(a Action) error {
 
 func checkNote(n Note) error {
 	switch {
-	case !ValidID(n.ID):
+	case !validID(n.ID):
 		return fmt.Errorf("id %q is not a record id", n.ID)
 	case checkLevel(n.Level) != nil:
 		return checkLevel(n.Level)

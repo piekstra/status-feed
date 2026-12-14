@@ -4,6 +4,8 @@
 // the run's end. SPEC.md in this module is the format.
 package statusfeed
 
+import "github.com/piekstra/status-feed/osc7501"
+
 // Version is the feed format version this package writes and reads.
 const Version = "1.0"
 
@@ -13,11 +15,9 @@ const (
 	EnvParent = "STATUS_FEED_PARENT"
 )
 
-var originVars = []string{"TRACEPARENT", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID"}
-
-// OriginVars are the environment variables a run line records under origin,
+// originVars are the environment variables a run line records under origin,
 // so a host can tie a run to an agent's session or tool call.
-func OriginVars() []string { return append([]string(nil), originVars...) }
+var originVars = []string{"TRACEPARENT", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID"}
 
 // State is a record's or a run's state, as OSC 7501 defines it.
 type State string
@@ -54,8 +54,8 @@ const (
 // Limits from SPEC.md, in bytes unless named otherwise.
 const (
 	MaxLine    = 8192
-	MaxTitle   = 192
-	MaxMsg     = 2048
+	MaxTitle   = osc7501.MaxTitle
+	MaxMsg     = osc7501.MaxMsg
 	MaxDetail  = 4096
 	MaxCommand = 2048
 	MaxURL     = 2048

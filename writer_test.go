@@ -3,6 +3,7 @@ package statusfeed
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -277,8 +278,9 @@ func TestEndReportsDroppedOutcomeKeys(t *testing.T) {
 		outcome[fmt.Sprintf("k%02d", i)] = strings.Repeat(`"`, MaxScalar)
 	}
 	err := r.End(End{State: Done, Msg: "ok", Outcome: outcome})
-	if err == nil || !strings.Contains(err.Error(), "dropped outcome keys") || !strings.Contains(err.Error(), "k31") {
-		t.Fatalf("End: %v, want the dropped keys named", err)
+	var trunc *TruncatedError
+	if !errors.As(err, &trunc) || trunc.Kind != "end" || len(trunc.Dropped) == 0 || trunc.Dropped[len(trunc.Dropped)-1] != "k31" {
+		t.Fatalf("End: %v, want a *TruncatedError naming the dropped keys", err)
 	}
 	if r.Err() == nil {
 		t.Error("Err keeps the shortened line")
@@ -297,5 +299,18 @@ func TestOriginKeysAreQuotedInErrors(t *testing.T) {
 	_, err := Read(strings.NewReader(line))
 	if err == nil || strings.ContainsRune(err.Error(), 0x1b) {
 		t.Fatalf("error %q must not carry a raw escape", err)
+	}
+}
+
+func TestReadFileWantsTheRunIDAsTheFileName(t *testing.T) {
+	dir := t.TempDir()
+	line := `{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"r1","app":"shipit","pid":1}` + "\n"
+	os.WriteFile(filepath.Join(dir, "r1.jsonl"), []byte(line), 0o600)
+	os.WriteFile(filepath.Join(dir, "r2.jsonl"), []byte(line), 0o600)
+	if _, err := ReadFile(filepath.Join(dir, "r1.jsonl")); err != nil {
+		t.Errorf("a file named after its run: %v", err)
+	}
+	if _, err := ReadFile(filepath.Join(dir, "r2.jsonl")); !errors.Is(err, ErrNotFeed) {
+		t.Errorf("a copy under another run's name: %v, want ErrNotFeed", err)
 	}
 }
