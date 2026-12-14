@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -42,10 +43,19 @@ type Feed struct {
 	// Partial is set when the last line had no line feed yet and was left
 	// unread, as a writer may still be writing it.
 	Partial bool `json:"partial,omitempty"`
+	// Truncated is set when the reader stopped short of the file: it passed
+	// MaxFileBytes, or held as many records, links, actions, notes or
+	// ignored lines as it keeps.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
-// ReadFile reads the feed at path: a regular file, opened without following
-// a symbolic link, whose run id is its name without ".jsonl".
+// Open opens a feed file the way SPEC.md asks a host to: without following a
+// symbolic link, without blocking, and only when it is a regular file (on
+// Unix-like systems, one its user owns). A refusal wraps ErrRefused.
+func Open(path string) (*os.File, error) { return openNoFollow(path) }
+
+// ReadFile reads the feed at path: a file Open accepts, whose run id is its
+// name without ".jsonl".
 func ReadFile(path string) (*Feed, error) {
 	f, err := openNoFollow(path)
 	if err != nil {
@@ -68,7 +78,8 @@ func ReadFile(path string) (*Feed, error) {
 func Read(r io.Reader) (*Feed, error) {
 	// The buffer holds one line at its limit, so a file without line feeds
 	// never makes the reader hold more than MaxLine bytes of it.
-	br := bufio.NewReaderSize(r, MaxLine)
+	limited := &io.LimitedReader{R: r, N: MaxFileBytes + 1}
+	br := bufio.NewReaderSize(limited, MaxLine)
 	feed := &Feed{Records: []Record{}, Links: []Link{}, Actions: []Action{}, Notes: []Note{}, Ignored: []Problem{}}
 	records := map[string]Record{}
 	n := 0
@@ -77,6 +88,10 @@ func Read(r io.Reader) (*Feed, error) {
 			return fmt.Errorf("%w: line 1: %s", ErrNotFeed, reason)
 		}
 		if reason != "" {
+			if len(feed.Ignored) == MaxIgnored {
+				feed.Truncated = true
+				return nil
+			}
 			feed.Ignored = append(feed.Ignored, Problem{Line: n, Reason: reason})
 		}
 		return nil
@@ -117,6 +132,10 @@ func Read(r io.Reader) (*Feed, error) {
 		if err != nil {
 			return nil, err
 		}
+	}
+	if limited.N <= 0 {
+		feed.Truncated = true
+		feed.Partial = false
 	}
 	if n == 0 {
 		return nil, fmt.Errorf("%w: no complete line", ErrNotFeed)
@@ -179,6 +198,10 @@ func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
 			f.clear(r.ID, records)
 			return ""
 		}
+		if _, known := records[r.ID]; !known && len(records) == MaxRecords {
+			f.Truncated = true
+			return ""
+		}
 		records[r.ID] = r
 	case "link":
 		var l Link
@@ -193,6 +216,10 @@ func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
 				f.Links[i] = l
 				return ""
 			}
+		}
+		if len(f.Links) == MaxLinks {
+			f.Truncated = true
+			return ""
 		}
 		f.Links = append(f.Links, l)
 	case "action":
@@ -209,6 +236,10 @@ func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
 				return ""
 			}
 		}
+		if len(f.Actions) == MaxActions {
+			f.Truncated = true
+			return ""
+		}
 		f.Actions = append(f.Actions, a)
 	case "note":
 		var nt Note
@@ -220,6 +251,10 @@ func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
 		}
 		if nt.Line == 0 && present(line, "line") {
 			return "line is below 1"
+		}
+		if len(f.Notes) == MaxNotes {
+			f.Truncated = true
+			return ""
 		}
 		f.Notes = append(f.Notes, nt)
 	case "end":
@@ -383,17 +418,22 @@ func (f *Feed) Live(c Condition) []Record {
 	}
 	out := []Record{}
 	for _, r := range f.Records {
-		if r.State == Done || r.State == Error {
+		if r.State == Done || r.State == Error || (r.State == Blocked && f.waiting()) {
 			out = append(out, r)
 		}
 	}
 	return out
 }
 
-// Blocked is the actions whose record is blocked: the ones a host shows.
-func (f *Feed) Blocked(c Condition) []Action {
+// waiting reports whether the run ended blocked: the program exited while
+// the work it ran waits on a person, so its blocked records stay live.
+func (f *Feed) waiting() bool { return f.End != nil && f.End.State == Blocked }
+
+// LiveActions is the actions a host shows: those whose record is blocked,
+// while the run is running or after it ended blocked.
+func (f *Feed) LiveActions(c Condition) []Action {
 	out := []Action{}
-	if c != Running {
+	if c != Running && !f.waiting() {
 		return out
 	}
 	state := map[string]State{}

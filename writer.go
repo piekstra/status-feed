@@ -276,7 +276,7 @@ func (r *Run) End(e End) error {
 	r.ended = true
 	e.T = stamp(r.now())
 	cutErr := r.write("end", e)
-	r.report(osc7501.Report{State: osc7501.State(e.State), Msg: e.Msg})
+	r.report(osc7501.Report{State: osc7501.State(e.State), Kind: osc7501.Kind(e.Kind), Msg: e.Msg})
 	if r.f != nil {
 		r.f.Close()
 		r.f = nil
@@ -415,7 +415,13 @@ func (r *Run) report(rep osc7501.Report) {
 
 func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
+// newRunID is <time>-<app>-<pid>-<random>, with the app cut so the id keeps
+// to the 64 characters a run id may have whatever the pid's length.
 func newRunID(t time.Time, app string) string {
+	return runIDFor(t, app, os.Getpid())
+}
+
+func runIDFor(t time.Time, app string, pid int) string {
 	var b [3]byte
 	rand.Read(b[:])
 	safe := strings.Map(func(r rune) rune {
@@ -424,5 +430,10 @@ func newRunID(t time.Time, app string) string {
 		}
 		return r
 	}, app)
-	return fmt.Sprintf("%s-%s-%d-%s", t.UTC().Format("20060102T150405Z"), safe, os.Getpid(), hex.EncodeToString(b[:]))
+	rest := fmt.Sprintf("-%d-%s", pid, hex.EncodeToString(b[:]))
+	head := t.UTC().Format("20060102T150405Z") + "-"
+	if room := 64 - len(head) - len(rest); len(safe) > room {
+		safe = safe[:max(room, 1)]
+	}
+	return head + safe + rest
 }

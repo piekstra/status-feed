@@ -5,6 +5,7 @@ package statusfeed
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -38,5 +39,15 @@ func TestReadFileRefusesASymlink(t *testing.T) {
 	}
 	if _, err := ReadFile(link); !errors.Is(err, ErrRefused) {
 		t.Errorf("a symlink: %v, want ErrRefused", err)
+	}
+}
+
+func TestAliveRefusesAProcessThatHasEnded(t *testing.T) {
+	cmd := exec.Command("true")
+	if err := cmd.Run(); err != nil {
+		t.Skip(err)
+	}
+	if Alive(cmd.Process.Pid, time.Now()) {
+		t.Errorf("pid %d ended but reads alive", cmd.Process.Pid)
 	}
 }

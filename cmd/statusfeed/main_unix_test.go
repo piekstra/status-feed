@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	statusfeed "github.com/piekstra/status-feed"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +24,7 @@ func TestShowSkipsBadFilesAndEscapesTheirNames(t *testing.T) {
 	os.Symlink(filepath.Join(dir, "good.jsonl"), filepath.Join(dir, "link.jsonl"))
 
 	var out, errOut bytes.Buffer
-	if code := run([]string{"show", dir}, &out, &errOut); code != 0 {
+	if code := run([]string{"show", dir}, &out, &errOut, statusfeed.Alive); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	if !strings.Contains(out.String(), "good | x | ended") {

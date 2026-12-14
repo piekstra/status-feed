@@ -233,6 +233,16 @@ func checkEnd(e End) error {
 	if err := checkEndState(e.State); err != nil {
 		return err
 	}
+	if e.Kind != "" {
+		if e.State != Blocked {
+			return fmt.Errorf("kind goes with blocked, not %s", e.State)
+		}
+		switch e.Kind {
+		case Permission, Question, Auth:
+		default:
+			return fmt.Errorf("unknown kind %q", e.Kind)
+		}
+	}
 	if e.Msg == "" || !textOK(e.Msg, MaxMsg, false) {
 		return errors.New("msg is missing, over its limit or holds control characters")
 	}
@@ -241,15 +251,15 @@ func checkEnd(e End) error {
 
 func checkEndState(s State) error {
 	switch s {
-	case Done, Error, Idle:
+	case Done, Error, Idle, Blocked:
 		return nil
 	}
-	return fmt.Errorf("end state %q is not done, error or idle", s)
+	return fmt.Errorf("end state %q is not done, error, idle or blocked", s)
 }
 
 func checkLevel(l Level) error {
 	switch l {
-	case Info, Warn, Fatal:
+	case LevelInfo, LevelWarn, LevelError:
 		return nil
 	}
 	return fmt.Errorf("unknown level %q", l)

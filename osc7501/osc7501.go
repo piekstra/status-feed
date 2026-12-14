@@ -166,6 +166,9 @@ func Cut(s string, limit int) string {
 		return s
 	}
 	const ellipsis = "…"
+	if limit < len(ellipsis) {
+		return ""
+	}
 	n := limit - len(ellipsis)
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--

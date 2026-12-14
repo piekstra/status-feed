@@ -59,7 +59,7 @@ Every string value of a key this spec defines, in every type (`origin` and `outc
 
 `command` and `url` also contain no invisible format characters at all (Unicode category Cf, such as U+200B), so what a person reads is what runs or opens.
 
-A reader ignores a line with such a string that breaks these rules, and ignores the whole file when it is the `run` line. Keys this spec does not define are not checked, since a reader ignores them. A writer cleans the text fields (`title`, `msg`, `label`, `unit`, `detail`): it replaces each control character with a space (except a `detail`'s line feeds and tabs), drops bidirectional controls, collapses runs of whitespace to one space in the one-line fields (a `detail` keeps its spacing), trims the ends, and cuts text over its limit at a character boundary so it ends with `…` within the limit. It refuses a `command` or `url` that breaks the rules rather than changing it.
+A reader ignores a line with such a string that breaks these rules, and ignores the whole file when it is the `run` line. Keys this spec does not define are not checked, since a reader ignores them. A writer cleans the text fields (`title`, `msg`, `label`, `unit`, `detail`, a note's `file`, and the run's `version` and `origin` values): it replaces each control character with a space (except a `detail`'s line feeds and tabs), drops bidirectional controls, collapses runs of whitespace to one space in the one-line fields (a `detail` keeps its spacing), trims the ends, and cuts text over its limit at a character boundary so it ends with `…` within the limit. It refuses a `command` or `url` that breaks the rules rather than changing it.
 
 A host renders every string as text, never as markup, and SHOULD show any remaining invisible format characters visibly or drop them.
 
@@ -157,7 +157,8 @@ The last line of a run that ended normally.
 | Key | Required | Value |
 |---|---|---|
 | `exit` | yes | The process's exit code |
-| `state` | yes | `done` when the run did what it was asked, `error` when it failed, `idle` when it was interrupted or canceled |
+| `state` | yes | `done` when the run did what it was asked, `error` when it failed, `idle` when it was interrupted or canceled, `blocked` when it exits while the work it started waits on a person (a deploy waiting on an approval) |
+| `kind` | no | With `blocked` only: `permission`, `question` or `auth` |
 | `msg` | yes | The outcome in one line, at most 2048 bytes |
 | `outcome` | no | At most 32 keys from `[a-z0-9_]{1,32}`, each a string of at most 256 bytes, a finite number or a boolean: stable facts a host or program can act on, such as a verdict or the id of what was made |
 
@@ -180,17 +181,22 @@ A run is in one of three conditions:
 2. **Running**, when it has no `end` line and a process with its `pid` is alive and started no later than the `run` line's `t`. The root record, when there is one, says what it is doing.
 3. **Lost**, otherwise: it stopped without reporting (killed, crashed). A host says so and MUST NOT show its `working` or `blocked` records as live.
 
-Once a run is ended or lost, its `working` and `blocked` records are no longer live, as a terminal drops them when a program exits; its `done` and `error` records stay.
+Once a run is ended or lost, its `working` and `blocked` records are no longer live, as a terminal drops them when a program exits; its `done` and `error` records stay. A run that ended `blocked` is the exception: its `blocked` records and their actions stay live, since the program exited but what it started waits on a person. A host shows them as waiting with nothing watching, and MAY drop them when a later run with the same `app` reports the same record id, or when the user dismisses them.
+
+A host checks liveness with the process's start time as well as its pid, since a pid is reused once its process exits; when it cannot read the start time, it reads the run as lost. The Go package's `Alive` does this on macOS, Linux and Windows.
 
 A run whose `parent` names another run in the same directory belongs under that run.
 
-The host owns the directory and decides how long files stay. A host SHOULD remove the files of runs that ended or were lost after a period of its choosing.
+The host owns the directory and decides how long files stay. A host SHOULD remove the files of runs that ended or were lost after a period of its choosing, and its directory when the session or tab it made it for goes away.
+
+A host MAY bound what it reads of one file, since a feed can grow without end. The reference reader reads at most 16 MiB of a file and keeps at most 256 records, 256 links, 256 actions, 1024 notes and 1024 ignored lines, and says when it stopped short.
 
 ## Security
 
 - The host creates the directory with mode `0700`; writers create files with mode `0600`.
 - A host opens feed files without following symbolic links, without blocking, and only when they are regular files its user owns. (The reference library checks the owner on Unix-like systems only.) Anyone who can write in the directory chooses file names, so a host escapes them before printing them.
 - Writers MUST NOT put secrets, credentials, tokens or personal data in any field, including a command in an `action`.
+- `origin` copies the listed environment variables into the feed on purpose: they are correlation ids that let a host tie a run to a session or tool call, not credentials. They live as long as the host keeps the file.
 - A feed's writer may be a sandboxed program, and a host shows its `command` to a person who may run it outside the sandbox. The string rules keep what is displayed and what is copied the same; a host SHOULD still say which run asks for it.
 - A feed is untrusted input. A host renders text as text, opens only `https` and `http` URLs, and never runs a command on its own.
 

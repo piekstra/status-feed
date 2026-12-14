@@ -27,25 +27,40 @@ Usage:
   statusfeed show [--json] [file or directory]
       The state of each run: its records, links, actions for blocked
       records, notes and end. With no path, the directory STATUS_FEED_DIR
-      names. A child run is shown under its parent.
+      names. A child run is shown under its parent. In a directory, a file
+      that is not a feed, or that cannot be read, is skipped with a line on
+      stderr; a file named on its own that fails exits 1.
+      --json prints {"schema": "statusfeed-show/1", "runs": [...]}, each
+      run with its file, condition (running, ended or lost) and state.
   statusfeed validate <file>...
-      Lists every line a reader would ignore, as file:line: reason.
-      Exits 1 when there is one. A host also ignores a file whose name is
-      not its run id; validate does not check the name.
+      Lists every line a reader would ignore as file:line: reason, and a
+      file it cannot read, or whose last line has no line feed, as
+      file: reason. Exits 1 when it lists anything. A host also ignores a
+      file whose name is not its run id; validate does not check the name.
+
+Exit codes: 0 done, 1 a failure the output describes, 2 a usage error.
 `
 
+// showSchema names the shape of show --json, so it can change without
+// breaking whoever parses it.
+const showSchema = "statusfeed-show/1"
+
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, statusfeed.Alive))
 }
 
-func run(args []string, stdout, stderr io.Writer) int {
+// alive is the liveness check show uses: statusfeed.Alive, or a stand-in in
+// tests.
+type alive func(pid int, since time.Time) bool
+
+func run(args []string, stdout, stderr io.Writer, isAlive alive) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(stdout, usage)
 		return 0
 	}
 	switch args[0] {
 	case "show":
-		return show(args[1:], stdout, stderr)
+		return show(args[1:], stdout, stderr, isAlive)
 	case "validate":
 		return validate(args[1:], stdout, stderr)
 	}
@@ -54,16 +69,36 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 type shown struct {
-	File      string               `json:"file"`
-	Condition statusfeed.Condition `json:"condition"`
-	*statusfeed.Feed
+	file      string
+	condition statusfeed.Condition
+	feed      *statusfeed.Feed
 }
 
-func show(args []string, stdout, stderr io.Writer) int {
+// showRun is one run in show --json: this command's own shape, so a change
+// to the library's types does not change it unnoticed.
+type showRun struct {
+	File      string               `json:"file"`
+	Condition statusfeed.Condition `json:"condition"`
+	Run       statusfeed.RunInfo   `json:"run"`
+	Records   []statusfeed.Record  `json:"records"`
+	Links     []statusfeed.Link    `json:"links"`
+	Actions   []statusfeed.Action  `json:"actions"`
+	Notes     []statusfeed.Note    `json:"notes"`
+	End       *statusfeed.End      `json:"end"`
+	Ignored   []statusfeed.Problem `json:"ignored"`
+	Partial   bool                 `json:"partial"`
+	Truncated bool                 `json:"truncated"`
+}
+
+func show(args []string, stdout, stderr io.Writer, isAlive alive) int {
 	fs := flag.NewFlagSet("show", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print each run's derived state as JSON")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() > 1 {
+		fmt.Fprintf(stderr, "statusfeed: show takes one path, and flags before it; got %s\n", safe(strings.Join(fs.Args(), " ")))
 		return 2
 	}
 	path := fs.Arg(0)
@@ -74,7 +109,7 @@ func show(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "statusfeed: no path given and STATUS_FEED_DIR is not set")
 		return 2
 	}
-	files, err := feedFiles(path)
+	files, single, err := feedFiles(path)
 	if err != nil {
 		fmt.Fprintf(stderr, "statusfeed: %s: %s\n", safe(path), reason(err))
 		return 1
@@ -83,21 +118,36 @@ func show(args []string, stdout, stderr io.Writer) int {
 	for _, f := range files {
 		feed, err := statusfeed.ReadFile(f)
 		if err != nil {
+			if single {
+				fmt.Fprintf(stderr, "statusfeed: %s: %s\n", safe(f), reason(err))
+				return 1
+			}
 			// One unreadable file never hides the others, and its name,
 			// which whoever writes in the directory chose, is escaped.
 			fmt.Fprintf(stderr, "statusfeed: skipping %s: %s\n", safe(f), reason(err))
 			continue
 		}
-		runs = append(runs, shown{File: f, Condition: feed.Condition(alive), Feed: feed})
+		runs = append(runs, shown{file: f, condition: feed.Condition(isAlive), feed: feed})
 	}
 	if *asJSON {
+		out := struct {
+			Schema string    `json:"schema"`
+			Runs   []showRun `json:"runs"`
+		}{Schema: showSchema, Runs: []showRun{}}
+		for _, r := range runs {
+			f := r.feed
+			out.Runs = append(out.Runs, showRun{
+				File: r.file, Condition: r.condition, Run: f.Run, Records: f.Records, Links: f.Links,
+				Actions: f.Actions, Notes: f.Notes, End: f.End, Ignored: f.Ignored, Partial: f.Partial, Truncated: f.Truncated,
+			})
+		}
 		enc := json.NewEncoder(stdout)
 		enc.SetEscapeHTML(false)
 		enc.SetIndent("", "  ")
-		if runs == nil {
-			runs = []shown{}
+		if err := enc.Encode(out); err != nil {
+			fmt.Fprintf(stderr, "statusfeed: %v\n", err)
+			return 1
 		}
-		enc.Encode(runs)
 		return 0
 	}
 	if len(runs) == 0 {
@@ -107,13 +157,13 @@ func show(args []string, stdout, stderr io.Writer) int {
 	// ReadFile ties each run id to its file name, so ids are unique here.
 	byID := map[string]bool{}
 	for _, r := range runs {
-		byID[r.Run.Run] = true
+		byID[r.feed.Run.Run] = true
 	}
 	children := map[string][]shown{}
 	var top []shown
 	for _, r := range runs {
-		if r.Run.Parent != "" && r.Run.Parent != r.Run.Run && byID[r.Run.Parent] {
-			children[r.Run.Parent] = append(children[r.Run.Parent], r)
+		if p := r.feed.Run.Parent; p != "" && p != r.feed.Run.Run && byID[p] {
+			children[p] = append(children[p], r)
 		} else {
 			top = append(top, r)
 		}
@@ -123,19 +173,19 @@ func show(args []string, stdout, stderr io.Writer) int {
 	seen := map[string]bool{}
 	var walk func(r shown, depth int)
 	walk = func(r shown, depth int) {
-		if seen[r.Run.Run] {
+		if seen[r.feed.Run.Run] {
 			return
 		}
-		seen[r.Run.Run] = true
+		seen[r.feed.Run.Run] = true
 		render(stdout, r, strings.Repeat("    ", depth))
-		for _, c := range children[r.Run.Run] {
+		for _, c := range children[r.feed.Run.Run] {
 			walk(c, depth+1)
 		}
 	}
 	first := true
 	for _, group := range [][]shown{top, runs} {
 		for _, r := range group {
-			if seen[r.Run.Run] {
+			if seen[r.feed.Run.Run] {
 				continue
 			}
 			if !first {
@@ -148,34 +198,14 @@ func show(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// safe quotes a file name that holds control or bidirectional characters,
-// since names in a feed directory are chosen by whoever writes there.
-func safe(name string) string {
-	for _, r := range name {
-		if osc7501.Control(r) || osc7501.Bidi(r) {
-			return strconv.Quote(name)
-		}
-	}
-	return name
-}
-
-// reason is err without the path an *os.PathError repeats, escaped like a
-// file name, since a reason can quote what a feed's writer wrote.
-func reason(err error) string {
-	var pe *os.PathError
-	if errors.As(err, &pe) {
-		return safe(pe.Op + ": " + pe.Err.Error())
-	}
-	return safe(strings.TrimPrefix(err.Error(), "statusfeed: "))
-}
-
 func render(w io.Writer, r shown, pad string) {
-	head := []string{r.Run.Run, strings.TrimSpace(r.Run.App + " " + r.Run.Version), string(r.Condition)}
-	if r.Run.Title != "" {
-		head = append(head, r.Run.Title)
+	f := r.feed
+	head := []string{f.Run.Run, strings.TrimSpace(f.Run.App + " " + f.Run.Version), string(r.condition)}
+	if f.Run.Title != "" {
+		head = append(head, f.Run.Title)
 	}
 	fmt.Fprintf(w, "%s%s\n", pad, strings.Join(head, " | "))
-	for _, rec := range r.Live(r.Condition) {
+	for _, rec := range f.Live(r.condition) {
 		id := rec.ID
 		if id == "" {
 			id = "(root)"
@@ -192,24 +222,27 @@ func render(w io.Writer, r shown, pad string) {
 		}
 		fmt.Fprintf(w, "%s  %s | %s | %s\n", pad, id, strings.TrimSpace(state), orDash(join(rec.Title, rec.Msg)))
 	}
-	for _, a := range r.Blocked(r.Condition) {
+	for _, a := range f.LiveActions(r.condition) {
 		target := a.Command
 		if target == "" {
 			target = a.URL
 		}
 		fmt.Fprintf(w, "%s  Action: %s: %s\n", pad, a.Label, target)
 	}
-	for _, l := range r.Links {
+	for _, l := range f.Links {
 		fmt.Fprintf(w, "%s  Link: %s %s\n", pad, l.Label, l.URL)
 	}
-	for _, n := range r.Notes {
+	for _, n := range f.Notes {
 		fmt.Fprintf(w, "%s  Note (%s): %s\n", pad, n.Level, n.Msg)
 	}
 	switch {
-	case r.End != nil:
-		fmt.Fprintf(w, "%s  End: %s, exit %d: %s\n", pad, r.End.State, r.End.Exit, r.End.Msg)
-	case r.Condition == statusfeed.Lost:
-		fmt.Fprintf(w, "%s  End: none; process %d is gone, so the run stopped without reporting\n", pad, r.Run.PID)
+	case f.End != nil:
+		fmt.Fprintf(w, "%s  End: %s, exit %d: %s\n", pad, f.End.State, f.End.Exit, f.End.Msg)
+	case r.condition == statusfeed.Lost:
+		fmt.Fprintf(w, "%s  End: none; process %d is gone, so the run stopped without reporting\n", pad, f.Run.PID)
+	}
+	if f.Truncated {
+		fmt.Fprintf(w, "%s  The file is larger than a reader keeps; later lines were not read.\n", pad)
 	}
 }
 
@@ -235,6 +268,12 @@ func validate(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "statusfeed: validate takes one or more files")
 		return 2
 	}
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			fmt.Fprintf(stderr, "statusfeed: validate takes files, not %s\n", safe(a))
+			return 2
+		}
+	}
 	bad := false
 	for _, f := range args {
 		feed, err := readLines(f)
@@ -251,6 +290,10 @@ func validate(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stdout, "%s: the last line has no line feed\n", safe(f))
 			bad = true
 		}
+		if feed.Truncated {
+			fmt.Fprintf(stdout, "%s: larger than a reader keeps; later lines were not checked\n", safe(f))
+			bad = true
+		}
 	}
 	if bad {
 		return 1
@@ -259,9 +302,10 @@ func validate(args []string, stdout, stderr io.Writer) int {
 }
 
 // readLines checks a file's lines without the host's file-name rule, so a
-// copy saved under another name can still be validated.
+// copy saved under another name can still be validated. It opens the file as
+// a host does, so a FIFO or device named by a glob cannot block it.
 func readLines(path string) (*statusfeed.Feed, error) {
-	f, err := os.Open(path)
+	f, err := statusfeed.Open(path)
 	if err != nil {
 		return nil, err
 	}
@@ -269,30 +313,46 @@ func readLines(path string) (*statusfeed.Feed, error) {
 	return statusfeed.Read(f)
 }
 
-// feedFiles is path itself, or the .jsonl files directly in it, oldest
-// first: run ids start with their start time.
-func feedFiles(path string) ([]string, error) {
+// feedFiles is path itself (single), or the .jsonl files directly in it,
+// oldest first: run ids start with their start time.
+func feedFiles(path string) (files []string, single bool, err error) {
 	st, err := os.Stat(path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if !st.IsDir() {
-		return []string{path}, nil
+		return []string{path}, true, nil
 	}
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var out []string
 	for _, e := range entries {
 		if e.Type().IsRegular() && strings.HasSuffix(e.Name(), ".jsonl") {
-			out = append(out, filepath.Join(path, e.Name()))
+			files = append(files, filepath.Join(path, e.Name()))
 		}
 	}
-	sort.Strings(out)
-	return out, nil
+	sort.Strings(files)
+	return files, false, nil
 }
 
-// alive reports whether pid runs. It cannot check the process's start time,
-// so a reused pid reads as running; hosts check both (SPEC.md).
-func alive(pid int, _ time.Time) bool { return processRuns(pid) }
+// safe quotes text that holds control or bidirectional characters: file
+// names in a feed directory and reasons that quote a feed are chosen by
+// whoever writes there.
+func safe(s string) string {
+	for _, r := range s {
+		if osc7501.Control(r) || osc7501.Bidi(r) {
+			return strconv.Quote(s)
+		}
+	}
+	return s
+}
+
+// reason is err without the path an *os.PathError repeats, escaped.
+func reason(err error) string {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return safe(pe.Op + ": " + pe.Err.Error())
+	}
+	return safe(strings.TrimPrefix(err.Error(), "statusfeed: "))
+}

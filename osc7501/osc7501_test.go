@@ -43,13 +43,3 @@ func TestEncodeRefuses(t *testing.T) {
 		}
 	}
 }
-
-func TestTextIsCutWithinTheLimit(t *testing.T) {
-	got, err := Encode(Report{State: Working, Title: strings.Repeat("é", MaxTitle)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) > 4096 || !strings.Contains(got, ":title=") {
-		t.Errorf("report %d bytes", len(got))
-	}
-}

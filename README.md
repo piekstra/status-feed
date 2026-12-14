@@ -37,11 +37,11 @@ run.End(statusfeed.End{Exit: 0, State: statusfeed.Done, Msg: "api serves 2.4.1 i
 - With no `STATUS_FEED_DIR`, or after a failed write, every call still checks its input and writes no feed (terminal reports, when `Options.Terminal` is set, still go out). A feed never changes the program's output or exit code.
 - Child programs that also write feeds show under this run when they inherit `STATUS_FEED_PARENT`: set `Options.ExportParent` to put it in this process's environment, or pass `run.ChildEnv(env)` to each child you start.
 - Set `Options.Terminal` to standard error when it is a terminal, `TERM` is not `dumb` and the command is not printing machine-readable output: the root record and the end then also go to the terminal as OSC 7501 reports.
-- Call `End` just before exiting, with `Idle` when the program was interrupted. A run that never ends is shown as stopped without a report once its process is gone. `End` returns an error naming any outcome keys it had to drop to keep the line under 8 KiB, and puts back `STATUS_FEED_PARENT` when `ExportParent` set it.
+- Call `End` just before exiting, with `Idle` when the program was interrupted, and `Blocked` with a `Kind` when it exits while what it started waits on a person, so the host keeps showing the action. A run that never ends is shown as stopped without a report once its process is gone. `End` returns an error naming any outcome keys it had to drop to keep the line under 8 KiB, and puts back `STATUS_FEED_PARENT` when `ExportParent` set it.
 
 ## Reading feeds
 
-A host creates a directory (mode `0700`) per session or tab, sets `STATUS_FEED_DIR` in the environment of what it runs, and reads `*.jsonl` there as lines are appended. SPEC.md's "Reading a feed" section has the rules. In Go, `statusfeed.ReadFile` derives a run's state, and `Feed.Condition`, `Feed.Live` and `Feed.Blocked` apply the liveness rules with an `alive(pid, since)` function the host supplies. It must check that the process started no later than `since` as well as that it runs, so a reused pid does not count. `statusfeed show` checks only the pid, so a reused pid can make it show a lost run as running.
+A host creates a directory (mode `0700`) per session or tab, sets `STATUS_FEED_DIR` in the environment of what it runs, and reads `*.jsonl` there as lines are appended. SPEC.md's "Reading a feed" section has the rules. In Go, `statusfeed.ReadFile` derives a run's state (bounded, with `Feed.Truncated` set when it stopped short), and `Feed.Condition(statusfeed.Alive)`, `Feed.Live` and `Feed.LiveActions` apply the liveness rules. `Alive` checks the process's start time as well as its pid, so a reused pid does not count, and reads a run it cannot verify as lost.
 
 A reader in another language tests itself against `testdata/conformance/`: each `<name>.jsonl` comes with the state a reader derives from it in `<name>.expected.json`. Its README says what to compare.
 
@@ -51,7 +51,7 @@ A reader in another language tests itself against `testdata/conformance/`: each 
 go install github.com/piekstra/status-feed/cmd/statusfeed@latest
 
 statusfeed show                 # every run in $STATUS_FEED_DIR, children under parents
-statusfeed show --json run.jsonl
+statusfeed show --json run.jsonl  # {"schema": "statusfeed-show/1", "runs": [...]}
 statusfeed validate run.jsonl   # file:line: reason for every line a reader would ignore
 ```
 

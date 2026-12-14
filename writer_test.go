@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -83,7 +84,7 @@ func TestWritesAFeedAReaderAccepts(t *testing.T) {
 	must(r.Action(Action{ID: "api/gate", Label: "Approve", Command: "shipit approve  11f72f"}))
 	must(r.Link(Link{ID: "api", Rel: "run", Label: "Deploy workflow run", URL: "https://example.com/runs/9123"}))
 	must(r.Status(Record{ID: "api/infra", State: Working, Done: &done, Total: &total, Unit: "tasks"}))
-	must(r.Note(Note{ID: "api", Level: Warn, Msg: "Little traffic", Detail: "line one\nline two", File: "deploy.yaml", Line: 12}))
+	must(r.Note(Note{ID: "api", Level: LevelWarn, Msg: "Little traffic", Detail: "line one\nline two", File: "deploy.yaml", Line: 12}))
 	must(r.End(End{Exit: 0, State: Done, Msg: "api serves 2.4.1", Outcome: map[string]any{"verdict": "serving", "tasks": 5}}))
 	must(r.Status(Record{State: Working, Msg: "after the end"}))
 
@@ -188,7 +189,7 @@ func TestKeepsLinesWithinTheLimit(t *testing.T) {
 	dir := t.TempDir()
 	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir})})
 	quotes := strings.Repeat(`"\`, MaxDetail/2)
-	err := r.Note(Note{Level: Fatal, Msg: strings.Repeat("é", MaxMsg), Detail: quotes, File: strings.Repeat("f", 2000)})
+	err := r.Note(Note{Level: LevelError, Msg: strings.Repeat("é", MaxMsg), Detail: quotes, File: strings.Repeat("f", 2000)})
 	var trunc *TruncatedError
 	if !errors.As(err, &trunc) || trunc.Kind != "note" || trunc.Skipped {
 		t.Errorf("Note: %v, want a *TruncatedError for a shortened note", err)
@@ -341,5 +342,81 @@ func TestDetailKeepsItsSpacing(t *testing.T) {
 	}
 	if got := clean("  a  b\n\tc  ", MaxMsg); got != "a b c" {
 		t.Errorf("clean = %q", got)
+	}
+}
+
+func TestSkippedLinesAreNotWrittenAndTheFeedStaysOpen(t *testing.T) {
+	dir := t.TempDir()
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir})})
+	before, _ := os.ReadFile(one(t, dir))
+	// msg and file escape to over 8 KiB with no detail left to cut.
+	err := r.Note(Note{Level: LevelInfo, Msg: strings.Repeat(`"`, MaxMsg), File: strings.Repeat(`\`, MaxFile)})
+	var trunc *TruncatedError
+	if err != nil && (!errors.As(err, &trunc) || !trunc.Skipped) {
+		t.Fatalf("Note: %v", err)
+	}
+	if err == nil {
+		t.Skip("the note fit; the limit leaves no skippable note")
+	}
+	after, _ := os.ReadFile(one(t, dir))
+	if !bytes.Equal(before, after) || !r.Enabled() || r.Err() == nil {
+		t.Errorf("a skipped line changes nothing but Err: grew %d bytes, enabled %v, err %v", len(after)-len(before), r.Enabled(), r.Err())
+	}
+}
+
+func TestEncodeSkipsWhatItCannotShorten(t *testing.T) {
+	big := strings.Repeat(`"`, MaxLine)
+	for name, v := range map[string]any{
+		"note without detail": Note{Level: LevelInfo, Msg: big},
+		"end without outcome": End{State: Done, Msg: big},
+		"status":              Record{State: Working, Msg: big},
+	} {
+		line, err := encode(name, v)
+		var trunc *TruncatedError
+		if line != nil || !errors.As(err, &trunc) || !trunc.Skipped {
+			t.Errorf("%s: line %d bytes, err %v", name, len(line), err)
+		}
+	}
+}
+
+func TestRunIDsFitWithALongAppAndPid(t *testing.T) {
+	id := runIDFor(time.Now(), strings.Repeat("a", 32), 4294967295)
+	if !ValidRunID(id) {
+		t.Errorf("%q (%d bytes) is not a valid run id", id, len(id))
+	}
+}
+
+func TestReaderCapsWhatItKeeps(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(`{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"r1","app":"x","pid":1}` + "\n")
+	for i := range MaxRecords + 10 {
+		fmt.Fprintf(&b, `{"type":"status","t":"2026-12-14T15:02:04Z","id":"r%d","state":"working"}`+"\n", i)
+	}
+	for range MaxIgnored + 10 {
+		b.WriteString("x\n")
+	}
+	feed, err := Read(strings.NewReader(b.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !feed.Truncated || len(feed.Records) != MaxRecords || len(feed.Ignored) != MaxIgnored {
+		t.Errorf("truncated %v, %d records, %d ignored", feed.Truncated, len(feed.Records), len(feed.Ignored))
+	}
+	huge := io.MultiReader(strings.NewReader(`{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"r1","app":"x","pid":1}`+"\n"), strings.NewReader(strings.Repeat(strings.Repeat("x", MaxLine-1)+"\n", MaxFileBytes/MaxLine+1)))
+	feed, err = Read(huge)
+	if err != nil || !feed.Truncated {
+		t.Errorf("a file past MaxFileBytes: %v, truncated %v", err, feed != nil && feed.Truncated)
+	}
+}
+
+func TestAliveChecksTheStartTime(t *testing.T) {
+	if !Alive(os.Getpid(), time.Now()) {
+		t.Skip("this platform cannot read process start times")
+	}
+	if Alive(os.Getpid(), time.Now().Add(-24*time.Hour)) {
+		t.Error("a process started after the run line is another process")
+	}
+	if Alive(0, time.Now()) || Alive(-1, time.Now()) {
+		t.Error("no pid is alive")
 	}
 }

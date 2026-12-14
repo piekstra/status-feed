@@ -46,9 +46,9 @@ const (
 type Level string
 
 const (
-	Info  Level = "info"
-	Warn  Level = "warn"
-	Fatal Level = "error"
+	LevelInfo  Level = "info"
+	LevelWarn  Level = "warn"
+	LevelError Level = "error"
 )
 
 // Limits from SPEC.md, in bytes unless named otherwise.
@@ -65,6 +65,18 @@ const (
 	MaxOrigin  = 256
 	MaxOutcome = 32  // keys
 	MaxScalar  = 256 // a string outcome value
+)
+
+// What the reference reader keeps of one file, so a feed that grows without
+// end cannot exhaust a host's memory. Past any of them it stops reading or
+// keeping more, and marks the feed Truncated.
+const (
+	MaxFileBytes = 16 << 20
+	MaxRecords   = 256
+	MaxLinks     = 256
+	MaxActions   = 256
+	MaxNotes     = 1024
+	MaxIgnored   = 1024
 )
 
 // RunInfo is a feed's first line.
@@ -126,8 +138,11 @@ type Note struct {
 
 // End is a run's last line. Outcome values are strings, numbers or booleans.
 type End struct {
-	Exit    int            `json:"exit"`
-	State   State          `json:"state"`
+	Exit  int   `json:"exit"`
+	State State `json:"state"`
+	// Kind goes with an end state of Blocked: what the work the program left
+	// running waits on.
+	Kind    Kind           `json:"kind,omitempty"`
 	Msg     string         `json:"msg"`
 	Outcome map[string]any `json:"outcome,omitempty"`
 	T       string         `json:"t,omitempty"`
