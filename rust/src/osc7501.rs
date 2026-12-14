@@ -93,6 +93,8 @@ pub fn encode(r: &Report) -> Result<String, Invalid> {
         return Err(Invalid::new(Rule::Id, format!("osc7501: id {:?} is not slash-joined [A-Za-z0-9_.+-]{{1,32}} segments within {MAX_ID} bytes and {MAX_DEPTH} levels", r.id)));
     }
     if r.state == State::Clear {
+        // The record check's list differs on purpose: a record has done,
+        // total and unit and no app.
         let extra = [
             (r.kind.is_some(), Rule::Kind),
             (r.progress.is_some(), Rule::Progress),

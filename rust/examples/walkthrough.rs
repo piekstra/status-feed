@@ -149,7 +149,13 @@ fn main() {
     assert!(!feed.waiting(&past) && feed.live_actions(c, &past).is_empty());
     println!(
         "last error: {}",
-        run.err().map_or_else(|| "none".into(), |e| e.to_string())
+        run.err().map_or_else(
+            || "none".into(),
+            |e| match std::error::Error::source(&e) {
+                Some(cause) => format!("{e}: {cause}"),
+                None => e.to_string(),
+            },
+        )
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
