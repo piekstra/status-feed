@@ -247,7 +247,7 @@ func TestConcurrentWritersKeepWholeLines(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := range 50 {
-				r.Status(Record{ID: "w" + string(rune('a'+i)), State: Working, Msg: fmt.Sprint(j, strings.Repeat("x", 500))})
+				r.Status(Record{ID: fmt.Sprintf("w%d/%d", i, j), State: Working, Msg: strings.Repeat("x", 500)})
 			}
 		}()
 	}
@@ -431,23 +431,57 @@ func TestAliveChecksTheStartTime(t *testing.T) {
 	}
 }
 
-func TestProgressOnlyReportsAreThrottled(t *testing.T) {
+func TestReportsThatKeepTheirStateAreThrottledLatestWins(t *testing.T) {
 	dir := t.TempDir()
 	at := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
 	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir}), Now: func() time.Time { return at }})
 	for i := range 10 {
 		p := i * 10
-		r.Status(Record{ID: "api", State: Working, Progress: &p, Msg: "Rolling out"})
+		r.Status(Record{ID: "api", State: Working, Progress: &p, Msg: fmt.Sprintf("file %d", i)})
 	}
+	// 90% is held; the next call a second later writes it before its own line.
 	at = at.Add(ProgressEvery)
-	p := 95
-	r.Status(Record{ID: "api", State: Working, Progress: &p, Msg: "Rolling out"})
-	r.Status(Record{ID: "api", State: Done, Msg: "Rolled out"}) // a change of state always goes in
-	r.End(End{State: Done, Msg: "ok"})
+	r.Note(Note{Level: LevelInfo, Msg: "a second later"})
+	p := 99
+	r.Status(Record{ID: "api", State: Working, Progress: &p, Msg: "last file"}) // held: within a second of 90%
+	r.End(End{State: Done, Msg: "ok"})                                          // writes the held 99% first
+	feed, _ := ReadFile(one(t, dir))
 	data, _ := os.ReadFile(one(t, dir))
 	if n := strings.Count(string(data), `"id":"api"`); n != 3 {
-		t.Errorf("%d api lines, want the first, the one a second later, and the change of state", n)
+		t.Errorf("%d api lines, want the first, the held 90%% and the held 99%%", n)
 	}
+	if got := feed.Records[0]; got.Progress == nil || *got.Progress != 99 || got.Msg != "last file" {
+		t.Errorf("the latest report is what a reader sees: %+v", got)
+	}
+}
+
+func TestAStateChangeIsNeverHeld(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir}), Now: func() time.Time { return at }})
+	p := 50
+	r.Status(Record{ID: "api", State: Working, Progress: &p})
+	r.Status(Record{ID: "api", State: Blocked, Kind: Permission, Msg: "Waits"})
+	r.Action(Action{ID: "api", Label: "Approve", Command: "approve"})
+	feed, _ := ReadFile(one(t, dir))
+	if len(feed.Records) != 1 || feed.Records[0].State != Blocked || len(feed.Actions) != 1 {
+		t.Errorf("records %+v actions %+v", feed.Records, feed.Actions)
+	}
+	r.End(End{State: Done, Msg: "ok"})
+}
+
+func TestClearForgetsWhatTheThrottleRemembers(t *testing.T) {
+	dir := t.TempDir()
+	at := time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir}), Now: func() time.Time { return at }})
+	r.Status(Record{ID: "api/x", State: Working, Msg: "step"})
+	r.Status(Record{ID: "api", State: Clear})
+	r.Status(Record{ID: "api/x", State: Working, Msg: "step"}) // within the second, but a new record now
+	feed, _ := ReadFile(one(t, dir))
+	if len(feed.Records) != 1 || feed.Records[0].ID != "api/x" {
+		t.Errorf("a record re-added after a clear is written: %+v", feed.Records)
+	}
+	r.End(End{State: Done, Msg: "ok"})
 }
 
 func TestPastTheBudgetOnlyStateAndTheEndGoIn(t *testing.T) {
@@ -456,9 +490,13 @@ func TestPastTheBudgetOnlyStateAndTheEndGoIn(t *testing.T) {
 	r.mu.Lock()
 	r.written = WriterBudget + 1
 	r.mu.Unlock()
-	r.Note(Note{Level: LevelInfo, Msg: "dropped"})
+	var budget *TruncatedError
+	if err := r.Note(Note{Level: LevelInfo, Msg: "dropped"}); !errors.As(err, &budget) || !budget.Budget {
+		t.Errorf("a note past the budget: %v", err)
+	}
 	r.Link(Link{Label: "dropped", URL: "https://example.com"})
 	r.Status(Record{ID: "a", State: Working, Msg: "kept"})
+	r.Status(Record{ID: "a", State: Working, Msg: "a changed message past the budget is dropped"})
 	r.Action(Action{ID: "a", Label: "kept", Command: "approve"})
 	r.mu.Lock()
 	r.written = MaxFileBytes - MaxLine
@@ -469,7 +507,7 @@ func TestPastTheBudgetOnlyStateAndTheEndGoIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(feed.Notes) != 0 || len(feed.Links) != 0 || len(feed.Records) != 1 || len(feed.Actions) != 1 || feed.End == nil {
+	if len(feed.Notes) != 0 || len(feed.Links) != 0 || len(feed.Records) != 1 || feed.Records[0].Msg != "kept" || len(feed.Actions) != 1 || feed.End == nil {
 		t.Errorf("notes %d links %d records %d actions %d end %v", len(feed.Notes), len(feed.Links), len(feed.Records), len(feed.Actions), feed.End)
 	}
 }
@@ -498,23 +536,20 @@ func TestABlockedEndKeepsItsWaitUntilItExpires(t *testing.T) {
 		t.Errorf("terminal %q", term.String())
 	}
 	feed, _ := ReadFile(one(t, dir))
-	if feed.End == nil || feed.End.Kind != Permission || !feed.Waiting() || len(feed.LiveActions(Ended)) != 1 || len(feed.Live(Ended)) != 1 {
-		t.Fatalf("end %+v waiting %v", feed.End, feed.Waiting())
+	if feed.End == nil || feed.End.Kind != Permission || !feed.Waiting(time.Now()) || len(feed.LiveActions(Ended, time.Now())) != 1 || len(feed.Live(Ended, time.Now())) != 1 {
+		t.Fatalf("end %+v waiting %v", feed.End, feed.Waiting(time.Now()))
 	}
-	defer func() { now = time.Now }()
-	now = func() time.Time { return time.Date(2036, 1, 2, 0, 0, 0, 0, time.UTC) }
-	if feed.Waiting() || len(feed.LiveActions(Ended)) != 0 {
-		t.Error("an expired wait is not live")
+	ended, _ := time.Parse(time.RFC3339Nano, feed.End.T)
+	if feed.Waiting(ended.Add(WaitingLimit+time.Minute)) || len(feed.LiveActions(Ended, ended.Add(WaitingLimit+time.Minute))) != 0 {
+		t.Error("an expires past WaitingLimit does not keep the wait live longer")
+	}
+	feed.End.Expires = stamp(ended.Add(time.Hour))
+	if !feed.Waiting(ended.Add(30*time.Minute)) || feed.Waiting(ended.Add(2*time.Hour)) {
+		t.Error("an earlier expires ends the wait sooner")
 	}
 	feed.End.Expires = ""
-	ended, _ := time.Parse(time.RFC3339Nano, feed.End.T)
-	now = func() time.Time { return ended.Add(WaitingLimit - time.Minute) }
-	if !feed.Waiting() {
-		t.Error("with no expiry a wait is live until WaitingLimit after its end")
-	}
-	now = func() time.Time { return ended.Add(WaitingLimit + time.Minute) }
-	if feed.Waiting() {
-		t.Error("with no expiry a wait ends WaitingLimit after its end")
+	if !feed.Waiting(ended.Add(WaitingLimit-time.Minute)) || feed.Waiting(ended.Add(WaitingLimit+time.Minute)) {
+		t.Error("with no expiry a wait lasts WaitingLimit after its end")
 	}
 }
 
@@ -526,9 +561,13 @@ func TestARunFromAnotherHostIsUnknown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := feed.Condition(func(int, time.Time) bool { t.Error("a pid from another host is not looked up"); return true })
-	if c != Unknown || len(feed.Live(c)) != 1 || len(feed.LiveActions(c)) != 1 {
-		t.Errorf("condition %s, live %d, actions %d", c, len(feed.Live(c)), len(feed.LiveActions(c)))
+	at := time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC)
+	c := feed.Condition(func(int, time.Time) bool { t.Error("a pid from another host is not looked up"); return true }, at)
+	if c != Unknown || len(feed.Live(c, at)) != 1 || len(feed.LiveActions(c, at)) != 1 {
+		t.Errorf("condition %s, live %d, actions %d", c, len(feed.Live(c, at)), len(feed.LiveActions(c, at)))
+	}
+	if c := feed.Condition(nil, at.Add(WaitingLimit)); c != Lost {
+		t.Errorf("an unknown run whose last line is older than WaitingLimit is %s, want lost", c)
 	}
 	r, _ := Start(Options{App: "x", Getenv: env(map[string]string{EnvDir: t.TempDir()})})
 	boot, pidns := hostIdentity()

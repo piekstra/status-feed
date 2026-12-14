@@ -58,10 +58,12 @@ type Run struct {
 	// restore puts STATUS_FEED_PARENT back as it was before ExportParent.
 	restore func()
 	// written is the file's size; last is each record's last written report
-	// and when, for the budgets in SPEC.md.
+	// and when, and pending the latest report held back by the once-a-second
+	// rule, for the budgets in SPEC.md.
 	written int64
 	last    map[string]Record
 	lastAt  map[string]time.Time
+	pending map[string]Record
 }
 
 // Start begins a run. It opens the run's file when STATUS_FEED_DIR names a
@@ -79,7 +81,7 @@ func Start(o Options) (*Run, error) {
 	if now == nil {
 		now = time.Now
 	}
-	r := &Run{app: o.App, term: o.Terminal, now: now, last: map[string]Record{}, lastAt: map[string]time.Time{}}
+	r := &Run{app: o.App, term: o.Terminal, now: now, last: map[string]Record{}, lastAt: map[string]time.Time{}, pending: map[string]Record{}}
 	dir := getenv(EnvDir)
 	if dir == "" || !filepath.IsAbs(dir) {
 		return r, nil
@@ -189,7 +191,11 @@ func (r *Run) ChildEnv(env []string) []string {
 }
 
 // Status reports a record. It replaces the record with the same ID; Clear
-// removes it and every record beneath it. Text is cleaned to fit.
+// removes it and every record beneath it. Text is cleaned to fit. A report
+// that keeps the record's state and kind is written at most once a
+// ProgressEvery: the latest one waits and goes in with the next call after
+// that, or before the end line. Past WriterBudget only changes of state or
+// kind are written.
 func (r *Run) Status(rec Record) error {
 	if rec.State != Clear {
 		rec.Title = clean(rec.Title, MaxTitle)
@@ -205,12 +211,24 @@ func (r *Run) Status(rec Record) error {
 		return nil
 	}
 	at := r.now()
-	if r.skipStatus(rec, at) {
+	r.flushDue(at)
+	if rec.State == Clear {
+		r.forget(rec.ID)
+	} else if r.hold(rec, at) {
 		return nil
 	}
+	return r.writeStatus(rec, at)
+}
+
+// writeStatus writes rec and mirrors the root record to the terminal; the
+// caller holds mu.
+func (r *Run) writeStatus(rec Record, at time.Time) error {
 	rec.T = stamp(at)
 	err := r.write("status", rec)
-	r.last[rec.ID], r.lastAt[rec.ID] = rec, at
+	if rec.State != Clear {
+		r.last[rec.ID], r.lastAt[rec.ID] = rec, at
+		delete(r.pending, rec.ID)
+	}
 	if rec.ID == "" && rec.State != Clear {
 		progress := rec.Progress
 		if progress == nil && rec.Done != nil {
@@ -221,7 +239,68 @@ func (r *Run) Status(rec Record) error {
 	return err
 }
 
-// Link records a place to look, for the record l.ID or the whole run.
+// hold reports whether rec waits instead of being written now. A report that
+// keeps its record's state and kind goes in at most once a ProgressEvery,
+// the latest one held until then; past WriterBudget it is dropped. A new
+// record or a change of state or kind is written at once. The caller holds
+// mu.
+func (r *Run) hold(rec Record, at time.Time) bool {
+	prev, ok := r.last[rec.ID]
+	if !ok || prev.State != rec.State || prev.Kind != rec.Kind {
+		return false
+	}
+	if r.written > WriterBudget {
+		delete(r.pending, rec.ID)
+		return true
+	}
+	if at.Sub(r.lastAt[rec.ID]) < ProgressEvery {
+		r.pending[rec.ID] = rec
+		return true
+	}
+	return false
+}
+
+// flushDue writes held reports whose wait is over; the caller holds mu.
+func (r *Run) flushDue(at time.Time) {
+	for _, id := range r.pendingIDs() {
+		if at.Sub(r.lastAt[id]) >= ProgressEvery {
+			r.writeStatus(r.pending[id], at)
+		}
+	}
+}
+
+// flushAll writes every held report, before the end line; the caller holds
+// mu.
+func (r *Run) flushAll(at time.Time) {
+	for _, id := range r.pendingIDs() {
+		r.writeStatus(r.pending[id], at)
+	}
+}
+
+func (r *Run) pendingIDs() []string {
+	ids := make([]string, 0, len(r.pending))
+	for id := range r.pending {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// forget drops what the throttle remembers of id and every record beneath
+// it, as a clear removes them for a reader; the caller holds mu.
+func (r *Run) forget(id string) {
+	for _, m := range []map[string]Record{r.last, r.pending} {
+		for k := range m {
+			if id == "" || k == id || strings.HasPrefix(k, id+"/") {
+				delete(m, k)
+				delete(r.lastAt, k)
+			}
+		}
+	}
+}
+
+// Link records a place to look, for the record l.ID or the whole run. Past
+// WriterBudget it is skipped, with a *TruncatedError saying so.
 func (r *Run) Link(l Link) error {
 	l.Label = clean(l.Label, MaxTitle)
 	if err := checkLink(l); err != nil {
@@ -232,7 +311,9 @@ func (r *Run) Link(l Link) error {
 	if r.ended {
 		return nil
 	}
-	l.T = stamp(r.now())
+	at := r.now()
+	r.flushDue(at)
+	l.T = stamp(at)
 	return r.write("link", l)
 }
 
@@ -248,11 +329,14 @@ func (r *Run) Action(a Action) error {
 	if r.ended {
 		return nil
 	}
-	a.T = stamp(r.now())
+	at := r.now()
+	r.flushDue(at)
+	a.T = stamp(at)
 	return r.write("action", a)
 }
 
-// Note records a milestone or a diagnostic.
+// Note records a milestone or a diagnostic. Past WriterBudget it is
+// skipped, with a *TruncatedError saying so.
 func (r *Run) Note(n Note) error {
 	n.Msg = clean(n.Msg, MaxMsg)
 	n.Detail = cleanDetail(n.Detail, MaxDetail)
@@ -265,7 +349,9 @@ func (r *Run) Note(n Note) error {
 	if r.ended {
 		return nil
 	}
-	n.T = stamp(r.now())
+	at := r.now()
+	r.flushDue(at)
+	n.T = stamp(at)
 	return r.write("note", n)
 }
 
@@ -288,7 +374,9 @@ func (r *Run) End(e End) error {
 		return nil
 	}
 	r.ended = true
-	e.T = stamp(r.now())
+	at := r.now()
+	r.flushAll(at)
+	e.T = stamp(at)
 	cutErr := r.write("end", e)
 	r.report(osc7501.Report{State: osc7501.State(e.State), Kind: osc7501.Kind(e.Kind), Msg: e.Msg})
 	if r.f != nil {
@@ -301,24 +389,6 @@ func (r *Run) End(e End) error {
 	return cutErr
 }
 
-// skipStatus reports whether rec only moves a record's progress, and so waits
-// for ProgressEvery since that record's last report, or goes unwritten once
-// the file is past WriterBudget. The caller holds mu.
-func (r *Run) skipStatus(rec Record, at time.Time) bool {
-	prev, ok := r.last[rec.ID]
-	if !ok || rec.State == Clear {
-		return false
-	}
-	same := prev.State == rec.State && prev.Kind == rec.Kind && prev.Title == rec.Title && prev.Msg == rec.Msg && prev.Unit == rec.Unit &&
-		eqInt(prev.Total, rec.Total)
-	if !same {
-		return false
-	}
-	return r.written > WriterBudget || at.Sub(r.lastAt[rec.ID]) < ProgressEvery
-}
-
-func eqInt(a, b *int) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
-
 // TruncatedError says a line did not fit MaxLine once JSON escaping was
 // applied. Unless Skipped, it was written shorter: a note's detail was cut,
 // or an end's outcome lost the keys in Dropped, and an End that returns it
@@ -328,10 +398,15 @@ type TruncatedError struct {
 	Kind    string   // the line's type
 	Dropped []string // outcome keys left out of an end
 	Skipped bool
+	// Budget says the line was skipped because the file is past
+	// WriterBudget, not because the line itself is too long.
+	Budget bool
 }
 
 func (e *TruncatedError) Error() string {
 	switch {
+	case e.Budget:
+		return fmt.Sprintf("statusfeed: the feed is past its %d-byte budget; %s line skipped", WriterBudget, e.Kind)
 	case e.Skipped:
 		return fmt.Sprintf("statusfeed: %s line over %d bytes; skipped", e.Kind, MaxLine)
 	case len(e.Dropped) > 0:
@@ -358,7 +433,9 @@ func (r *Run) write(kind string, v any) error {
 	// Past the budget only what a host needs to show the run's state goes
 	// in, and the last MaxLine bytes stay free for the end line.
 	if kind != "end" && (r.written+int64(len(line)) > MaxFileBytes-MaxLine || (r.written > WriterBudget && (kind == "note" || kind == "link"))) {
-		return cutErr
+		skip := &TruncatedError{Kind: kind, Skipped: true, Budget: true}
+		r.err = skip
+		return skip
 	}
 	r.written += int64(len(line))
 	if _, err := r.f.Write(line); err != nil {

@@ -7,10 +7,10 @@ import (
 
 func readHostIdentity() (boot, pidns string) {
 	if b, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
-		boot = clean(strings.TrimSpace(string(b)), MaxIdentity)
+		boot = fingerprint("boot", strings.TrimSpace(string(b)))
 	}
 	if ns, err := os.Readlink("/proc/self/ns/pid"); err == nil {
-		pidns = clean(ns, MaxIdentity)
+		pidns = fingerprint("pidns", ns)
 	}
 	return boot, pidns
 }

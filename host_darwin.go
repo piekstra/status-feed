@@ -11,5 +11,5 @@ func readHostIdentity() (boot, pidns string) {
 	if err != nil {
 		return "", ""
 	}
-	return clean(strings.TrimSpace(id), MaxIdentity), ""
+	return fingerprint("boot", strings.TrimSpace(id)), ""
 }

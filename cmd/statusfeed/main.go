@@ -31,7 +31,9 @@ Usage:
       that is not a feed, or that cannot be read, is skipped with a line on
       stderr; a file named on its own that fails exits 1.
       --json prints {"schema": "statusfeed-show/1", "runs": [...]}, each
-      run with its file, condition (running, ended or lost) and state.
+      run with its file, condition (running, ended, lost, or unknown for a
+      run written in another boot session or pid namespace), whether a
+      blocked end still waits, the actions a host shows, and its state.
   statusfeed validate <file>...
       Lists every line a reader would ignore as file:line: reason, and a
       file it cannot read, or whose last line has no line feed, as
@@ -46,21 +48,21 @@ Exit codes: 0 done, 1 a failure the output describes, 2 a usage error.
 const showSchema = "statusfeed-show/1"
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, statusfeed.Alive))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, statusfeed.Alive, time.Now()))
 }
 
 // alive is the liveness check show uses: statusfeed.Alive, or a stand-in in
 // tests.
 type alive func(pid int, since time.Time) bool
 
-func run(args []string, stdout, stderr io.Writer, isAlive alive) int {
+func run(args []string, stdout, stderr io.Writer, isAlive alive, now time.Time) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(stdout, usage)
 		return 0
 	}
 	switch args[0] {
 	case "show":
-		return show(args[1:], stdout, stderr, isAlive)
+		return show(args[1:], stdout, stderr, isAlive, now)
 	case "validate":
 		return validate(args[1:], stdout, stderr)
 	}
@@ -72,6 +74,7 @@ type shown struct {
 	file      string
 	condition statusfeed.Condition
 	feed      *statusfeed.Feed
+	now       time.Time
 }
 
 // showRun is one run in show --json: this command's own shape, so a change
@@ -85,12 +88,16 @@ type showRun struct {
 	Actions   []statusfeed.Action  `json:"actions"`
 	Notes     []statusfeed.Note    `json:"notes"`
 	End       *statusfeed.End      `json:"end"`
-	Ignored   []statusfeed.Problem `json:"ignored"`
-	Partial   bool                 `json:"partial"`
-	Truncated bool                 `json:"truncated"`
+	// Waiting is whether a blocked end still waits on someone; LiveActions
+	// is what a host shows now, so a consumer need not rebuild the rules.
+	Waiting     bool                 `json:"waiting"`
+	LiveActions []statusfeed.Action  `json:"live_actions"`
+	Ignored     []statusfeed.Problem `json:"ignored"`
+	Partial     bool                 `json:"partial"`
+	Truncated   bool                 `json:"truncated"`
 }
 
-func show(args []string, stdout, stderr io.Writer, isAlive alive) int {
+func show(args []string, stdout, stderr io.Writer, isAlive alive, now time.Time) int {
 	fs := flag.NewFlagSet("show", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print each run's derived state as JSON")
@@ -127,7 +134,7 @@ func show(args []string, stdout, stderr io.Writer, isAlive alive) int {
 			fmt.Fprintf(stderr, "statusfeed: skipping %s: %s\n", safe(f), reason(err))
 			continue
 		}
-		runs = append(runs, shown{file: f, condition: feed.Condition(isAlive), feed: feed})
+		runs = append(runs, shown{file: f, condition: feed.Condition(isAlive, now), feed: feed, now: now})
 	}
 	if *asJSON {
 		out := struct {
@@ -138,7 +145,8 @@ func show(args []string, stdout, stderr io.Writer, isAlive alive) int {
 			f := r.feed
 			out.Runs = append(out.Runs, showRun{
 				File: r.file, Condition: r.condition, Run: f.Run, Records: f.Records, Links: f.Links,
-				Actions: f.Actions, Notes: f.Notes, End: f.End, Ignored: f.Ignored, Partial: f.Partial, Truncated: f.Truncated,
+				Actions: f.Actions, Notes: f.Notes, End: f.End, Waiting: f.Waiting(now), LiveActions: f.LiveActions(r.condition, now),
+				Ignored: f.Ignored, Partial: f.Partial, Truncated: f.Truncated,
 			})
 		}
 		enc := json.NewEncoder(stdout)
@@ -200,12 +208,16 @@ func show(args []string, stdout, stderr io.Writer, isAlive alive) int {
 
 func render(w io.Writer, r shown, pad string) {
 	f := r.feed
-	head := []string{f.Run.Run, strings.TrimSpace(f.Run.App + " " + f.Run.Version), string(r.condition)}
+	condition := string(r.condition)
+	if r.condition == statusfeed.Unknown {
+		condition = "unknown (not verifiable here)"
+	}
+	head := []string{f.Run.Run, strings.TrimSpace(f.Run.App + " " + f.Run.Version), condition}
 	if f.Run.Title != "" {
 		head = append(head, f.Run.Title)
 	}
 	fmt.Fprintf(w, "%s%s\n", pad, strings.Join(head, " | "))
-	for _, rec := range f.Live(r.condition) {
+	for _, rec := range f.Live(r.condition, r.now) {
 		id := rec.ID
 		if id == "" {
 			id = "(root)"
@@ -222,7 +234,7 @@ func render(w io.Writer, r shown, pad string) {
 		}
 		fmt.Fprintf(w, "%s  %s | %s | %s\n", pad, id, strings.TrimSpace(state), orDash(join(rec.Title, rec.Msg)))
 	}
-	for _, a := range f.LiveActions(r.condition) {
+	for _, a := range f.LiveActions(r.condition, r.now) {
 		target := a.Command
 		if target == "" {
 			target = a.URL

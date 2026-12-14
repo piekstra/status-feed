@@ -47,6 +47,9 @@ type Feed struct {
 	// MaxFileBytes, or held as many records, links, actions, notes or
 	// ignored lines as it keeps.
 	Truncated bool `json:"truncated,omitempty"`
+
+	// last is the latest t among the lines the reader kept.
+	last time.Time
 }
 
 // Open opens a feed file the way SPEC.md asks a host to: without following a
@@ -169,9 +172,15 @@ func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
 	if head.Type == nil || head.T == nil || *head.Type == "" || *head.T == "" {
 		return "no type or no t"
 	}
-	if _, err := time.Parse(time.RFC3339Nano, *head.T); err != nil {
+	t, err := time.Parse(time.RFC3339Nano, *head.T)
+	if err != nil {
 		return fmt.Sprintf("t %q is not an RFC 3339 time", *head.T)
 	}
+	defer func() {
+		if t.After(f.last) {
+			f.last = t
+		}
+	}()
 	kind := *head.Type
 	if n == 1 {
 		if kind != "run" {
@@ -395,22 +404,25 @@ const (
 	Lost    Condition = "lost"
 	// Unknown is a run with no end written where its pid means another
 	// process: another boot session or pid namespace (a container, a VM,
-	// WSL). A host shows it as running, marked unverified.
+	// WSL). A host shows it as running, marked unverified, until WaitingLimit
+	// after its last line, when it reads as Lost.
 	Unknown Condition = "unknown"
 )
 
-// now is the reader's clock, replaced in tests.
-var now = time.Now
-
-// Condition says how the run stands. alive reports whether a process with
-// pid runs and started no later than since; a host checks the start time so
-// a reused pid does not count. A run written in another boot session or pid
-// namespace is Unknown rather than checked against the wrong process.
-func (f *Feed) Condition(alive func(pid int, since time.Time) bool) Condition {
+// Condition says how the run stands at now. alive reports whether a process
+// with pid runs and started no later than since; a host checks the start
+// time so a reused pid does not count. A run written in another boot session
+// or pid namespace is Unknown rather than checked against the wrong process,
+// and Lost once WaitingLimit has passed since its last line, since nothing
+// here can tell it is still running.
+func (f *Feed) Condition(alive func(pid int, since time.Time) bool, now time.Time) Condition {
 	if f.End != nil {
 		return Ended
 	}
 	if !sameHost(f.Run) {
+		if now.Sub(f.last) > WaitingLimit {
+			return Lost
+		}
 		return Unknown
 	}
 	since, _ := time.Parse(time.RFC3339Nano, f.Run.T)
@@ -424,47 +436,45 @@ func (f *Feed) Condition(alive func(pid int, since time.Time) bool) Condition {
 // running or its liveness is unknown; once it ended or was lost, only done
 // and error records, as a terminal drops working and blocked records when a
 // program exits, plus blocked records while a blocked end is Waiting.
-func (f *Feed) Live(c Condition) []Record {
+func (f *Feed) Live(c Condition, now time.Time) []Record {
 	if c == Running || c == Unknown {
 		return f.Records
 	}
+	waiting := f.Waiting(now)
 	out := []Record{}
 	for _, r := range f.Records {
-		if r.State == Done || r.State == Error || (r.State == Blocked && f.waiting()) {
+		if r.State == Done || r.State == Error || (r.State == Blocked && waiting) {
 			out = append(out, r)
 		}
 	}
 	return out
 }
 
-// waiting reports whether the run ended blocked and its wait has not
-// expired: the program exited while the work it ran waits on a person, so
-// its blocked records stay live until the end's expires, or WaitingLimit
-// after the end when it names none.
-func (f *Feed) waiting() bool {
+// Waiting reports whether the run ended blocked and its wait is still live
+// at now: the program exited while the work it ran waits on a person, so its
+// blocked records stay live until the end's expires, and never past
+// WaitingLimit after the end, whatever expires says.
+func (f *Feed) Waiting(now time.Time) bool {
 	if f.End == nil || f.End.State != Blocked {
 		return false
 	}
-	until, err := time.Parse(time.RFC3339Nano, f.End.Expires)
+	ended, err := time.Parse(time.RFC3339Nano, f.End.T)
 	if err != nil {
-		ended, err := time.Parse(time.RFC3339Nano, f.End.T)
-		if err != nil {
-			return false
-		}
-		until = ended.Add(WaitingLimit)
+		return false
 	}
-	return now().Before(until)
+	until := ended.Add(WaitingLimit)
+	if e, err := time.Parse(time.RFC3339Nano, f.End.Expires); err == nil && e.Before(until) {
+		until = e
+	}
+	return now.Before(until)
 }
-
-// Waiting reports whether the run ended blocked and its wait is still live.
-func (f *Feed) Waiting() bool { return f.waiting() }
 
 // LiveActions is the actions a host shows: those whose record is blocked,
 // while the run is running or its liveness unknown, or while a blocked end
 // is Waiting.
-func (f *Feed) LiveActions(c Condition) []Action {
+func (f *Feed) LiveActions(c Condition, now time.Time) []Action {
 	out := []Action{}
-	if c != Running && c != Unknown && !f.waiting() {
+	if c != Running && c != Unknown && !f.Waiting(now) {
 		return out
 	}
 	state := map[string]State{}

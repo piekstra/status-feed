@@ -23,14 +23,14 @@ func TestShowSkipsBadFilesAndEscapesTheirNames(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "good.jsonl"), []byte(feed("good")), 0o600)
 	evil := "bad\x1b]0;owned\x07.jsonl"
 	os.WriteFile(filepath.Join(dir, evil), []byte(feed("bad")), 0o000)
-	// The target's run id is the link's name, so only the link refusal can
-	// keep it out.
+	// The target's run id is the link's name, so only refusing links keeps
+	// it out.
 	outside := t.TempDir()
 	os.WriteFile(filepath.Join(outside, "link.jsonl"), []byte(feed("link")), 0o600)
 	os.Symlink(filepath.Join(outside, "link.jsonl"), filepath.Join(dir, "link.jsonl"))
 
 	var out, errOut bytes.Buffer
-	if code := run([]string{"show", dir}, &out, &errOut, statusfeed.Alive); code != 0 {
+	if code := run([]string{"show", dir}, &out, &errOut, statusfeed.Alive, testNow); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	if strings.Count(out.String(), "good | x | ended") != 1 || strings.Contains(out.String(), "link |") {
@@ -38,5 +38,12 @@ func TestShowSkipsBadFilesAndEscapesTheirNames(t *testing.T) {
 	}
 	if strings.ContainsRune(errOut.String(), 0x1b) || !strings.Contains(errOut.String(), `\x1b`) || !strings.Contains(errOut.String(), "permission denied") {
 		t.Errorf("the unreadable file is skipped with its name escaped:\n%q", errOut.String())
+	}
+	// The directory listing keeps only regular files, so the link never
+	// reaches the open there; named on its own, the open refuses it.
+	out.Reset()
+	errOut.Reset()
+	if code := run([]string{"show", filepath.Join(dir, "link.jsonl")}, &out, &errOut, statusfeed.Alive, testNow); code != 1 || !strings.Contains(errOut.String(), "symbolic link") {
+		t.Errorf("a symlink named on its own: exit %d, stderr %q", code, errOut.String())
 	}
 }
