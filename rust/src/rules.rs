@@ -39,45 +39,70 @@ impl std::fmt::Display for Invalid {
 
 impl std::error::Error for Invalid {}
 
-/// Which rule an input broke, by what it got wrong.
+/// The field, or part of a line, whose value broke a rule. A rule that ties
+/// two fields together (a kind or progress on the wrong state, a clear with
+/// more than an id) names the field that may not be there.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Rule {
-    /// A run line's feed version, run id, pid, parent, boot, pidns or
-    /// origin key.
-    Run,
+    /// A run line's `feed`: not MAJOR.MINOR, or a major version this reader
+    /// does not know.
+    FeedVersion,
+    /// A run line's `run`, which is not a run id.
+    RunId,
     /// An app name outside `[A-Za-z0-9_.+-]{1,32}`.
     App,
+    /// A run line's `pid`, which is missing.
+    Pid,
+    /// A run line's `parent`, which is not a run id.
+    Parent,
+    /// A run line's `boot` or `pidns`, over its limit or holding control
+    /// characters.
+    Identity,
+    /// A run line's `title` or a record's.
+    Title,
+    /// A run line's `version`.
+    Version,
+    /// A run line's `origin` key, which is not an environment variable name.
+    OriginKey,
+    /// A run line's `origin` value.
+    Origin,
     /// A record id that is not slash-joined segments within its limits.
     Id,
-    /// A clear with more than an id.
-    Clear,
-    /// An end state other than done, error, idle or blocked.
+    /// An end's `state`, which is not done, error, idle or blocked.
     State,
-    /// A kind on a state other than blocked.
+    /// A `kind` on a state other than blocked, or on a clear.
     Kind,
-    /// Progress on a state other than working or blocked, or outside 0 to
-    /// 100.
+    /// A `progress` on a state other than working or blocked, or outside 0
+    /// to 100.
     Progress,
-    /// Done and total apart, out of range or on the wrong state, or a unit
-    /// without them.
+    /// `done` and `total`: one without the other, on the wrong state, or out
+    /// of range.
     Count,
-    /// Text that is missing where it is required, over its limit, or holding
-    /// characters it may not.
-    Text,
-    /// A link's rel outside `[a-z0-9_-]{1,32}`.
+    /// A `unit` without done and total.
+    Unit,
+    /// A `msg` that is missing where it is required, over its limit, or
+    /// holding characters it may not.
+    Msg,
+    /// A link's or action's `label`.
+    Label,
+    /// A link's `rel` outside `[a-z0-9_-]{1,32}`.
     Rel,
-    /// A URL that is not an absolute http or https URL.
+    /// A `url` that is not an absolute http or https URL.
     Url,
-    /// An action with no command or URL, or a command that is not one line
-    /// a user can run as shown.
+    /// An action's `command`: missing with no url, or not one line a user
+    /// can run as shown.
     Command,
-    /// A note's line below 1.
+    /// A note's `detail`.
+    Detail,
+    /// A note's `file`.
+    File,
+    /// A note's `line`, below 1.
     Line,
-    /// An end's expires on a state other than blocked, or not an RFC 3339
+    /// An end's `expires`, on a state other than blocked or not an RFC 3339
     /// time.
     Expires,
-    /// An end's outcome: too many keys, a bad key, or a value that is not a
+    /// An end's `outcome`: too many keys, a bad key, or a value that is not a
     /// short string, a finite number or a boolean.
     Outcome,
 }
@@ -175,19 +200,19 @@ fn opt_text_ok(s: &Option<String>, limit: usize) -> bool {
 pub(crate) fn check_run(r: &RunInfo) -> Result<(), Invalid> {
     let Some(major) = valid_feed_version(&r.feed) else {
         return Err(Invalid::new(
-            Rule::Run,
+            Rule::FeedVersion,
             format!("feed {:?} is not MAJOR.MINOR", r.feed),
         ));
     };
     if major != VERSION.split('.').next().unwrap_or("") {
         return Err(Invalid::new(
-            Rule::Run,
+            Rule::FeedVersion,
             format!("feed major version {major} is not one this reader knows"),
         ));
     }
     if !valid_run_id(&r.run) {
         return Err(Invalid::new(
-            Rule::Run,
+            Rule::RunId,
             format!("run {:?} is not a run id", r.run),
         ));
     }
@@ -198,38 +223,39 @@ pub(crate) fn check_run(r: &RunInfo) -> Result<(), Invalid> {
         ));
     }
     if r.pid <= 0 {
-        return Err(Invalid::new(Rule::Run, "pid is missing"));
+        return Err(Invalid::new(Rule::Pid, "pid is missing"));
     }
     if let Some(p) = &r.parent {
         if !valid_run_id(p) {
             return Err(Invalid::new(
-                Rule::Run,
+                Rule::Parent,
                 format!("parent {p:?} is not a run id"),
             ));
         }
     }
     if !opt_text_ok(&r.boot, MAX_IDENTITY) || !opt_text_ok(&r.pidns, MAX_IDENTITY) {
         return Err(Invalid::new(
-            Rule::Run,
+            Rule::Identity,
             "boot or pidns is over its limit or holds control characters",
         ));
     }
-    if !opt_text_ok(&r.title, MAX_TITLE) || !opt_text_ok(&r.version, MAX_VERSION) {
-        return Err(Invalid::new(
-            Rule::Text,
-            "title or version is over its limit or holds control characters",
-        ));
+    const TITLE_OR_VERSION: &str = "title or version is over its limit or holds control characters";
+    if !opt_text_ok(&r.title, MAX_TITLE) {
+        return Err(Invalid::new(Rule::Title, TITLE_OR_VERSION));
+    }
+    if !opt_text_ok(&r.version, MAX_VERSION) {
+        return Err(Invalid::new(Rule::Version, TITLE_OR_VERSION));
     }
     for (k, v) in &r.origin {
         if !valid_origin_key(k) {
             return Err(Invalid::new(
-                Rule::Run,
+                Rule::OriginKey,
                 format!("origin key {k:?} is not an environment variable name"),
             ));
         }
         if !text_ok(v, MAX_ORIGIN, false) {
             return Err(Invalid::new(
-                Rule::Text,
+                Rule::Origin,
                 format!("origin {k} is over its limit or holds control characters"),
             ));
         }
@@ -250,15 +276,16 @@ pub(crate) fn check_id(id: &Option<String>) -> Result<(), Invalid> {
 pub(crate) fn check_record(r: &Record) -> Result<(), Invalid> {
     check_id(&r.id)?;
     if r.state == State::Clear {
-        if r.kind.is_some()
-            || r.progress.is_some()
-            || r.done.is_some()
-            || r.total.is_some()
-            || r.unit.is_some()
-            || r.title.is_some()
-            || r.msg.is_some()
-        {
-            return Err(Invalid::new(Rule::Clear, "clear takes only an id"));
+        let extra = [
+            (r.kind.is_some(), Rule::Kind),
+            (r.progress.is_some(), Rule::Progress),
+            (r.done.is_some() || r.total.is_some(), Rule::Count),
+            (r.unit.is_some(), Rule::Unit),
+            (r.title.is_some(), Rule::Title),
+            (r.msg.is_some(), Rule::Msg),
+        ];
+        if let Some(&(_, rule)) = extra.iter().find(|(set, _)| *set) {
+            return Err(Invalid::new(rule, "clear takes only an id"));
         }
         return Ok(());
     }
@@ -304,21 +331,26 @@ pub(crate) fn check_record(r: &Record) -> Result<(), Invalid> {
         }
         (None, None) => {
             if r.unit.is_some() {
-                return Err(Invalid::new(Rule::Count, "unit goes with done and total"));
+                return Err(Invalid::new(Rule::Unit, "unit goes with done and total"));
             }
         }
     }
-    if !opt_text_ok(&r.title, MAX_TITLE)
-        || !opt_text_ok(&r.msg, MAX_MSG)
-        || !opt_text_ok(&r.unit, MAX_UNIT)
-    {
-        return Err(Invalid::new(
-            Rule::Text,
-            "title, msg or unit is over its limit or holds control characters",
-        ));
+    const TEXT: &str = "title, msg or unit is over its limit or holds control characters";
+    if !opt_text_ok(&r.title, MAX_TITLE) {
+        return Err(Invalid::new(Rule::Title, TEXT));
+    }
+    if !opt_text_ok(&r.msg, MAX_MSG) {
+        return Err(Invalid::new(Rule::Msg, TEXT));
+    }
+    if !opt_text_ok(&r.unit, MAX_UNIT) {
+        return Err(Invalid::new(Rule::Unit, TEXT));
     }
     Ok(())
 }
+
+const LABEL: &str = "label is missing, over its limit or holds control characters";
+const URL: &str = "url is not an absolute http or https URL";
+const MSG: &str = "msg is missing, over its limit or holds control characters";
 
 pub(crate) fn check_link(l: &Link) -> Result<(), Invalid> {
     check_id(&l.id)?;
@@ -331,16 +363,10 @@ pub(crate) fn check_link(l: &Link) -> Result<(), Invalid> {
         }
     }
     if l.label.is_empty() || !text_ok(&l.label, MAX_TITLE, false) {
-        return Err(Invalid::new(
-            Rule::Text,
-            "label is missing, over its limit or holds control characters",
-        ));
+        return Err(Invalid::new(Rule::Label, LABEL));
     }
     if !valid_url(&l.url) {
-        return Err(Invalid::new(
-            Rule::Url,
-            "url is not an absolute http or https URL",
-        ));
+        return Err(Invalid::new(Rule::Url, URL));
     }
     Ok(())
 }
@@ -348,17 +374,22 @@ pub(crate) fn check_link(l: &Link) -> Result<(), Invalid> {
 pub(crate) fn check_action(a: &Action) -> Result<(), Invalid> {
     check_id(&a.id)?;
     if a.label.is_empty() || !text_ok(&a.label, MAX_TITLE, false) {
-        return Err(Invalid::new(
-            Rule::Text,
-            "label is missing, over its limit or holds control characters",
-        ));
+        return Err(Invalid::new(Rule::Label, LABEL));
     }
     match (&a.command, &a.url) {
-        (None, None) => return Err(Invalid::new(Rule::Command, "an action needs a command or a url")),
-        (Some(c), _) if !command_ok(c, MAX_COMMAND) => {
-            return Err(Invalid::new(Rule::Command, "command is not one line within its limit, or holds control, bidirectional or invisible characters"))
+        (None, None) => {
+            return Err(Invalid::new(
+                Rule::Command,
+                "an action needs a command or a url",
+            ))
         }
-        (_, Some(u)) if !valid_url(u) => return Err(Invalid::new(Rule::Url, "url is not an absolute http or https URL")),
+        (Some(c), _) if !command_ok(c, MAX_COMMAND) => {
+            return Err(Invalid::new(
+                Rule::Command,
+                "command is not one line within its limit, or holds control, bidirectional or invisible characters",
+            ))
+        }
+        (_, Some(u)) if !valid_url(u) => return Err(Invalid::new(Rule::Url, URL)),
         _ => {}
     }
     Ok(())
@@ -367,21 +398,18 @@ pub(crate) fn check_action(a: &Action) -> Result<(), Invalid> {
 pub(crate) fn check_note(n: &Note) -> Result<(), Invalid> {
     check_id(&n.id)?;
     if n.msg.is_empty() || !text_ok(&n.msg, MAX_MSG, false) {
-        return Err(Invalid::new(
-            Rule::Text,
-            "msg is missing, over its limit or holds control characters",
-        ));
+        return Err(Invalid::new(Rule::Msg, MSG));
     }
+    const DETAIL_OR_FILE: &str = "detail or file is over its limit or holds control characters";
     if !n
         .detail
         .as_deref()
         .is_none_or(|d| text_ok(d, MAX_DETAIL, true))
-        || !opt_text_ok(&n.file, MAX_FILE)
     {
-        return Err(Invalid::new(
-            Rule::Text,
-            "detail or file is over its limit or holds control characters",
-        ));
+        return Err(Invalid::new(Rule::Detail, DETAIL_OR_FILE));
+    }
+    if !opt_text_ok(&n.file, MAX_FILE) {
+        return Err(Invalid::new(Rule::File, DETAIL_OR_FILE));
     }
     if n.line.is_some_and(|l| l < 1) {
         return Err(Invalid::new(Rule::Line, "line is below 1"));
@@ -430,10 +458,7 @@ pub(crate) fn check_end(e: &End) -> Result<(), Invalid> {
         }
     }
     if e.msg.is_empty() || !text_ok(&e.msg, MAX_MSG, false) {
-        return Err(Invalid::new(
-            Rule::Text,
-            "msg is missing, over its limit or holds control characters",
-        ));
+        return Err(Invalid::new(Rule::Msg, MSG));
     }
     check_outcome(&e.outcome)
 }
@@ -499,6 +524,125 @@ pub(crate) fn clean_detail(s: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every check's error, with the field it names and its message, which
+    /// readers show as an ignored line's reason.
+    #[test]
+    fn each_error_names_the_field_that_broke_it() {
+        let run = || RunInfo {
+            feed: "1.0".into(),
+            run: "r1".into(),
+            app: "x".into(),
+            version: None,
+            title: None,
+            pid: 1,
+            boot: None,
+            pidns: None,
+            parent: None,
+            origin: BTreeMap::new(),
+            t: "2026-12-14T15:00:00Z".into(),
+        };
+        let with_run = |f: fn(&mut RunInfo)| {
+            let mut r = run();
+            f(&mut r);
+            check_run(&r)
+        };
+        let rec = |r: Record| check_record(&r);
+        let record = |state, f: fn(&mut Record)| {
+            let mut r = Record::new(state);
+            f(&mut r);
+            check_record(&r)
+        };
+        let link = |f: fn(&mut Link)| {
+            let mut l = Link::new("Run", "https://example.com");
+            f(&mut l);
+            check_link(&l)
+        };
+        let action = |f: fn(&mut Action)| {
+            let mut a = Action::command("Approve", "shipit approve 42");
+            f(&mut a);
+            check_action(&a)
+        };
+        let note = |f: fn(&mut Note)| {
+            let mut n = Note::new(Level::Info, "ok");
+            f(&mut n);
+            check_note(&n)
+        };
+        let end = |state, f: fn(&mut End)| {
+            let mut e = End::new(0, state, "ok");
+            f(&mut e);
+            check_end(&e)
+        };
+        let title_or_version = "title or version is over its limit or holds control characters";
+        let text = "title, msg or unit is over its limit or holds control characters";
+        let label = "label is missing, over its limit or holds control characters";
+        let url = "url is not an absolute http or https URL";
+        let msg = "msg is missing, over its limit or holds control characters";
+        let detail_or_file = "detail or file is over its limit or holds control characters";
+        let clear = "clear takes only an id";
+        let cases: Vec<(Result<(), Invalid>, Rule, String)> = vec![
+            (with_run(|r| r.feed = "1".into()), Rule::FeedVersion, r#"feed "1" is not MAJOR.MINOR"#.into()),
+            (with_run(|r| r.feed = "2.0".into()), Rule::FeedVersion, "feed major version 2 is not one this reader knows".into()),
+            (with_run(|r| r.run = ".r".into()), Rule::RunId, r#"run ".r" is not a run id"#.into()),
+            (with_run(|r| r.app = "bad app".into()), Rule::App, r#"app "bad app" is outside [A-Za-z0-9_.+-]{1,32}"#.into()),
+            (with_run(|r| r.pid = 0), Rule::Pid, "pid is missing".into()),
+            (with_run(|r| r.parent = Some("a b".into())), Rule::Parent, r#"parent "a b" is not a run id"#.into()),
+            (with_run(|r| r.boot = Some("b".repeat(MAX_IDENTITY + 1))), Rule::Identity, "boot or pidns is over its limit or holds control characters".into()),
+            (with_run(|r| r.pidns = Some("\u{1}".into())), Rule::Identity, "boot or pidns is over its limit or holds control characters".into()),
+            (with_run(|r| r.title = Some("\u{1}".into())), Rule::Title, title_or_version.into()),
+            (with_run(|r| r.version = Some("\u{1}".into())), Rule::Version, title_or_version.into()),
+            (with_run(|r| { r.origin.insert("BAD-KEY".into(), "v".into()); }), Rule::OriginKey, r#"origin key "BAD-KEY" is not an environment variable name"#.into()),
+            (with_run(|r| { r.origin.insert("CI".into(), "\u{1}".into()); }), Rule::Origin, "origin CI is over its limit or holds control characters".into()),
+            (rec(Record::new(State::Working).id("a//b")), Rule::Id, r#"id "a//b" is not a record id"#.into()),
+            (rec(Record::new(State::Clear).kind(Kind::Permission)), Rule::Kind, clear.into()),
+            (rec(Record::new(State::Clear).progress(5)), Rule::Progress, clear.into()),
+            (rec(Record::new(State::Clear).count(1, 2, "x")), Rule::Count, clear.into()),
+            (record(State::Clear, |r| r.unit = Some("x".into())), Rule::Unit, clear.into()),
+            (rec(Record::new(State::Clear).title("t")), Rule::Title, clear.into()),
+            (rec(Record::new(State::Clear).msg("m")), Rule::Msg, clear.into()),
+            (rec(Record::new(State::Working).kind(Kind::Auth)), Rule::Kind, "kind goes with blocked, not working".into()),
+            (rec(Record::new(State::Done).progress(5)), Rule::Progress, "progress goes with working or blocked, not done".into()),
+            (rec(Record::new(State::Working).progress(101)), Rule::Progress, "progress 101 is outside 0 to 100".into()),
+            (record(State::Working, |r| r.done = Some(1)), Rule::Count, "done and total go together".into()),
+            (rec(Record::new(State::Done).count(1, 2, "x")), Rule::Count, "done and total go with working or blocked, not done".into()),
+            (rec(Record::new(State::Working).count(3, 2, "x")), Rule::Count, "done 3 of total 2 is out of range".into()),
+            (record(State::Working, |r| r.unit = Some("x".into())), Rule::Unit, "unit goes with done and total".into()),
+            (record(State::Working, |r| r.title = Some("\u{1}".into())), Rule::Title, text.into()),
+            (record(State::Working, |r| r.msg = Some("\u{1}".into())), Rule::Msg, text.into()),
+            (rec(Record::new(State::Working).count(1, 2, "\u{1}")), Rule::Unit, text.into()),
+            (link(|l| l.rel = Some("Bad".into())), Rule::Rel, r#"rel "Bad" is outside [a-z0-9_-]{1,32}"#.into()),
+            (link(|l| l.label = String::new()), Rule::Label, label.into()),
+            (link(|l| l.url = "ftp://example.com".into()), Rule::Url, url.into()),
+            (action(|a| a.label = String::new()), Rule::Label, label.into()),
+            (action(|a| a.command = None), Rule::Command, "an action needs a command or a url".into()),
+            (action(|a| a.command = Some("a\nb".into())), Rule::Command, "command is not one line within its limit, or holds control, bidirectional or invisible characters".into()),
+            (action(|a| { a.command = None; a.url = Some("ftp://example.com".into()); }), Rule::Url, url.into()),
+            (note(|n| n.msg = String::new()), Rule::Msg, msg.into()),
+            (note(|n| n.detail = Some("\u{1}".into())), Rule::Detail, detail_or_file.into()),
+            (note(|n| n.file = Some("\u{1}".into())), Rule::File, detail_or_file.into()),
+            (note(|n| n.line = Some(0)), Rule::Line, "line is below 1".into()),
+            (end(State::Working, |_| {}), Rule::State, r#"end state "working" is not done, error, idle or blocked"#.into()),
+            (end(State::Done, |e| e.kind = Some(Kind::Question)), Rule::Kind, "kind goes with blocked, not done".into()),
+            (end(State::Done, |e| e.expires = Some("2026-12-14T15:00:00Z".into())), Rule::Expires, "expires goes with blocked, not done".into()),
+            (end(State::Blocked, |e| e.expires = Some("soon".into())), Rule::Expires, r#"expires "soon" is not an RFC 3339 time"#.into()),
+            (end(State::Done, |e| e.msg = String::new()), Rule::Msg, msg.into()),
+            (end(State::Done, |e| { for i in 0..=MAX_OUTCOME { e.outcome.insert(format!("k{i}"), Value::Bool(true)); } }), Rule::Outcome, format!("outcome has {} keys, over {MAX_OUTCOME}", MAX_OUTCOME + 1)),
+            (end(State::Done, |e| { e.outcome.insert("Bad".into(), Value::Bool(true)); }), Rule::Outcome, r#"outcome key "Bad" is outside [a-z0-9_]{1,32}"#.into()),
+            (end(State::Done, |e| { e.outcome.insert("k".into(), Value::String("\u{1}".into())); }), Rule::Outcome, format!("outcome k is over {MAX_SCALAR} bytes or holds control characters")),
+            (end(State::Done, |e| { e.outcome.insert("k".into(), Value::Array(vec![])); }), Rule::Outcome, "outcome k is not a string, number or boolean".into()),
+        ];
+        for (i, (got, rule, why)) in cases.iter().enumerate() {
+            let e = got.as_ref().expect_err(&format!("case {i} is refused"));
+            assert_eq!((e.rule(), e.to_string()), (*rule, why.clone()), "case {i}");
+        }
+        // One case per place a check returns an error, plus five for the
+        // other fields a clear may hold and one for pidns beside boot. The
+        // finite-number outcome check has none: serde_json cannot hold a
+        // non-finite number.
+        let source = include_str!("rules.rs");
+        let sites = source.matches("Err(Invalid::new(").count() - 1;
+        assert_eq!(cases.len(), sites + 5 + 1, "a check site has no case");
+    }
 
     #[test]
     fn format_characters_match_the_table() {

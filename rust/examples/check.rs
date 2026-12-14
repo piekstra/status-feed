@@ -77,7 +77,10 @@ fn main() -> ExitCode {
                 );
             }
             Err(e) => {
-                println!("{}: {e}", path.display());
+                match std::error::Error::source(&e) {
+                    Some(cause) => println!("{}: {e}: {cause}", path.display()),
+                    None => println!("{}: {e}", path.display()),
+                }
                 bad = true;
             }
         }

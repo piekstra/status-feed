@@ -92,14 +92,17 @@ pub fn encode(r: &Report) -> Result<String, Invalid> {
     if !r.id.is_empty() && !valid_id(&r.id) {
         return Err(Invalid::new(Rule::Id, format!("osc7501: id {:?} is not slash-joined [A-Za-z0-9_.+-]{{1,32}} segments within {MAX_ID} bytes and {MAX_DEPTH} levels", r.id)));
     }
-    if r.state == State::Clear
-        && (r.kind.is_some()
-            || r.progress.is_some()
-            || !r.app.is_empty()
-            || !r.title.is_empty()
-            || !r.msg.is_empty())
-    {
-        return Err(Invalid::new(Rule::Clear, "osc7501: clear takes only an id"));
+    if r.state == State::Clear {
+        let extra = [
+            (r.kind.is_some(), Rule::Kind),
+            (r.progress.is_some(), Rule::Progress),
+            (!r.app.is_empty(), Rule::App),
+            (!r.title.is_empty(), Rule::Title),
+            (!r.msg.is_empty(), Rule::Msg),
+        ];
+        if let Some(&(_, rule)) = extra.iter().find(|(set, _)| *set) {
+            return Err(Invalid::new(rule, "osc7501: clear takes only an id"));
+        }
     }
     if r.kind.is_some() && r.state != State::Blocked {
         return Err(Invalid::new(
@@ -308,6 +311,89 @@ mod tests {
         ];
         for r in bad {
             assert!(encode(&r).is_err(), "{r:?}");
+        }
+    }
+
+    #[test]
+    fn each_refusal_names_the_field_that_broke_it() {
+        let working = Report::new(State::Working);
+        let clear = Report::new(State::Clear);
+        let cases = [
+            (
+                Report {
+                    id: "a//b".into(),
+                    ..working.clone()
+                },
+                Rule::Id,
+            ),
+            (
+                Report {
+                    kind: Some(Kind::Auth),
+                    ..clear.clone()
+                },
+                Rule::Kind,
+            ),
+            (
+                Report {
+                    progress: Some(5),
+                    ..clear.clone()
+                },
+                Rule::Progress,
+            ),
+            (
+                Report {
+                    app: "x".into(),
+                    ..clear.clone()
+                },
+                Rule::App,
+            ),
+            (
+                Report {
+                    title: "t".into(),
+                    ..clear.clone()
+                },
+                Rule::Title,
+            ),
+            (
+                Report {
+                    msg: "m".into(),
+                    ..clear.clone()
+                },
+                Rule::Msg,
+            ),
+            (
+                Report {
+                    kind: Some(Kind::Auth),
+                    ..working.clone()
+                },
+                Rule::Kind,
+            ),
+            (
+                Report {
+                    progress: Some(5),
+                    ..Report::new(State::Done)
+                },
+                Rule::Progress,
+            ),
+            (
+                Report {
+                    progress: Some(101),
+                    ..working.clone()
+                },
+                Rule::Progress,
+            ),
+            (
+                Report {
+                    app: "ship it".into(),
+                    ..working.clone()
+                },
+                Rule::App,
+            ),
+        ];
+        for (r, rule) in cases {
+            let e = encode(&r).unwrap_err();
+            assert_eq!(e.rule(), rule, "{r:?}: {e}");
+            assert!(e.to_string().starts_with("osc7501: "), "{e}");
         }
     }
 

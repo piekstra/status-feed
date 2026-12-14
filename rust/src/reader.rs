@@ -65,7 +65,9 @@ impl fmt::Display for ReadError {
         match self {
             ReadError::NotFeed(why) => write!(f, "not a status feed: {why}"),
             ReadError::Refused(why) => write!(f, "refused to open: {why}"),
-            ReadError::Io(e) => write!(f, "reading the feed failed: {e}"),
+            // The I/O error is the source, so a report that walks the
+            // chain does not print it twice.
+            ReadError::Io(_) => f.write_str("reading the feed failed"),
         }
     }
 }
