@@ -13,7 +13,7 @@ import (
 func TestShowARunningRunWithABlockedRecord(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(statusfeed.EnvDir, dir)
-	r, err := statusfeed.Start(statusfeed.Options{App: "shipit", Title: "release api", NoParentEnv: true})
+	r, err := statusfeed.Start(statusfeed.Options{App: "shipit", Title: "release api"})
 	if err != nil {
 		t.Fatal(err)
 	}

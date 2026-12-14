@@ -6,97 +6,68 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
+
+	"github.com/piekstra/status-feed/osc7501"
 )
 
+// The rules here are the ones SPEC.md states. The writer cleans text and
+// then calls them; the reader calls them on every line, so the two cannot
+// disagree. Record ids, app names and text cleaning come from osc7501.
+
 var (
-	segment   = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,32}$`)
 	runID     = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$`)
 	relToken  = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 	outcomeID = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
 )
 
-const (
-	maxID    = 128
-	maxDepth = 8
-)
-
-// ValidID reports whether id is a record id: slash-joined segments of
-// [A-Za-z0-9_.+-]{1,32}, at most 128 bytes and 8 segments. The empty id,
-// the root record, is valid.
-func ValidID(id string) bool {
-	if id == "" {
-		return true
-	}
-	parts := strings.Split(id, "/")
-	if len(id) > maxID || len(parts) > maxDepth {
-		return false
-	}
-	for _, p := range parts {
-		if !segment.MatchString(p) {
-			return false
-		}
-	}
-	return true
-}
+// ValidID reports whether id is a record id; the empty id is the root.
+func ValidID(id string) bool { return osc7501.ValidID(id) }
 
 // ValidApp reports whether app fits OSC 7501's app grammar.
-func ValidApp(app string) bool { return segment.MatchString(app) }
+func ValidApp(app string) bool { return osc7501.ValidName(app) }
 
 // ValidRunID reports whether id can name a run and its file.
 func ValidRunID(id string) bool { return runID.MatchString(id) }
 
 // ValidURL reports whether u is an absolute http or https URL within the
-// length limit.
+// length limit, with no control, bidirectional or invisible characters.
 func ValidURL(u string) bool {
-	if u == "" || len(u) > MaxURL {
+	if u == "" || !commandOK(u, MaxURL) {
 		return false
 	}
 	p, err := url.Parse(u)
 	return err == nil && (p.Scheme == "https" || p.Scheme == "http") && p.Host != ""
 }
 
-func control(r rune) bool { return r < 0x20 || (r >= 0x7f && r <= 0x9f) }
-
 // Clean makes s fit a one-line text field: control characters become
-// spaces, whitespace collapses, and text over limit bytes is cut at a
-// character boundary to end in an ellipsis.
-func Clean(s string, limit int) string {
-	s = strings.ToValidUTF8(s, "�")
-	s = strings.Map(func(r rune) rune {
-		if control(r) {
-			return ' '
-		}
-		return r
-	}, s)
-	return cut(strings.Join(strings.Fields(s), " "), limit)
-}
+// spaces, bidirectional controls are dropped, whitespace collapses, and
+// text over limit bytes is cut to end in an ellipsis.
+func Clean(s string, limit int) string { return osc7501.Clean(s, limit) }
 
 // CleanDetail is Clean for a note's detail, which keeps line feeds and tabs.
 func CleanDetail(s string, limit int) string {
 	s = strings.ToValidUTF8(s, "�")
 	s = strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && control(r) {
+		switch {
+		case r == '\n' || r == '\t':
+			return r
+		case osc7501.Bidi(r):
+			return -1
+		case osc7501.Control(r):
 			return ' '
 		}
 		return r
 	}, s)
-	return cut(strings.TrimSpace(s), limit)
+	return osc7501.Cut(strings.TrimSpace(s), limit)
 }
 
-func cut(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	const ellipsis = "…"
-	n := limit - len(ellipsis)
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + ellipsis
-}
+func cut(s string, limit int) string { return osc7501.Cut(s, limit) }
 
-// textOK reports whether s is valid text for a field of limit bytes.
+// textOK reports whether s is valid for a string field of limit bytes: UTF-8
+// with no control characters (line feeds and tabs allowed when multiline)
+// and no bidirectional controls.
 func textOK(s string, limit int, multiline bool) bool {
 	if len(s) > limit || !utf8.ValidString(s) {
 		return false
@@ -105,14 +76,54 @@ func textOK(s string, limit int, multiline bool) bool {
 		if multiline && (r == '\n' || r == '\t') {
 			continue
 		}
-		if control(r) {
+		if osc7501.Control(r) || osc7501.Bidi(r) {
 			return false
 		}
 	}
 	return true
 }
 
-// checkRecord applies the status rules that are not about text.
+// commandOK is textOK for a command or URL a user may run or open: no
+// invisible format characters at all, so what is shown is what runs.
+func commandOK(s string, limit int) bool {
+	if !textOK(s, limit, false) {
+		return false
+	}
+	for _, r := range s {
+		if unicode.Is(unicode.Cf, r) {
+			return false
+		}
+	}
+	return true
+}
+
+func checkRun(r RunInfo) error {
+	major, _, ok := strings.Cut(r.Feed, ".")
+	switch {
+	case !ok || major == "":
+		return fmt.Errorf("feed %q is not MAJOR.MINOR", r.Feed)
+	case major != strings.SplitN(Version, ".", 2)[0]:
+		return fmt.Errorf("feed major version %s is not one this reader knows", major)
+	case !ValidRunID(r.Run):
+		return fmt.Errorf("run %q is not a run id", r.Run)
+	case !ValidApp(r.App):
+		return fmt.Errorf("app %q is outside [A-Za-z0-9_.+-]{1,32}", r.App)
+	case r.PID <= 0:
+		return errors.New("pid is missing")
+	case r.Parent != "" && !ValidRunID(r.Parent):
+		return fmt.Errorf("parent %q is not a run id", r.Parent)
+	case !textOK(r.Title, MaxTitle, false) || !textOK(r.Version, MaxVersion, false):
+		return errors.New("title or version is over its limit or holds control characters")
+	}
+	for k, v := range r.Origin {
+		if !textOK(v, MaxOrigin, false) {
+			return fmt.Errorf("origin %s is over its limit or holds control characters", k)
+		}
+	}
+	return nil
+}
+
+// checkRecord applies the status rules.
 func checkRecord(r Record) error {
 	if !ValidID(r.ID) {
 		return fmt.Errorf("id %q is not a record id", r.ID)
@@ -160,7 +171,66 @@ func checkRecord(r Record) error {
 	if r.Unit != "" && r.Done == nil {
 		return errors.New("unit goes with done and total")
 	}
+	if !textOK(r.Title, MaxTitle, false) || !textOK(r.Msg, MaxMsg, false) || !textOK(r.Unit, MaxUnit, false) {
+		return errors.New("title, msg or unit is over its limit or holds control characters")
+	}
 	return nil
+}
+
+func checkLink(l Link) error {
+	switch {
+	case !ValidID(l.ID):
+		return fmt.Errorf("id %q is not a record id", l.ID)
+	case l.Rel != "" && !relToken.MatchString(l.Rel):
+		return fmt.Errorf("rel %q is outside [a-z0-9_-]{1,32}", l.Rel)
+	case l.Label == "" || !textOK(l.Label, MaxTitle, false):
+		return errors.New("label is missing, over its limit or holds control characters")
+	case !ValidURL(l.URL):
+		return errors.New("url is not an absolute http or https URL")
+	}
+	return nil
+}
+
+func checkAction(a Action) error {
+	switch {
+	case !ValidID(a.ID):
+		return fmt.Errorf("id %q is not a record id", a.ID)
+	case a.Label == "" || !textOK(a.Label, MaxTitle, false):
+		return errors.New("label is missing, over its limit or holds control characters")
+	case a.Command == "" && a.URL == "":
+		return errors.New("an action needs a command or a url")
+	case a.Command != "" && !commandOK(a.Command, MaxCommand):
+		return errors.New("command is not one line within its limit, or holds control, bidirectional or invisible characters")
+	case a.URL != "" && !ValidURL(a.URL):
+		return errors.New("url is not an absolute http or https URL")
+	}
+	return nil
+}
+
+func checkNote(n Note) error {
+	switch {
+	case !ValidID(n.ID):
+		return fmt.Errorf("id %q is not a record id", n.ID)
+	case checkLevel(n.Level) != nil:
+		return checkLevel(n.Level)
+	case n.Msg == "" || !textOK(n.Msg, MaxMsg, false):
+		return errors.New("msg is missing, over its limit or holds control characters")
+	case !textOK(n.Detail, MaxDetail, true) || !textOK(n.File, MaxFile, false):
+		return errors.New("detail or file is over its limit or holds control characters")
+	case n.Line < 0:
+		return errors.New("line is below 1")
+	}
+	return nil
+}
+
+func checkEnd(e End) error {
+	if err := checkEndState(e.State); err != nil {
+		return err
+	}
+	if e.Msg == "" || !textOK(e.Msg, MaxMsg, false) {
+		return errors.New("msg is missing, over its limit or holds control characters")
+	}
+	return checkOutcome(e.Outcome)
 }
 
 func checkEndState(s State) error {
@@ -192,9 +262,9 @@ func checkOutcome(o map[string]any) error {
 		switch v := v.(type) {
 		case string:
 			if !textOK(v, MaxScalar, false) {
-				return fmt.Errorf("outcome %s is not one line of at most %d bytes", k, MaxScalar)
+				return fmt.Errorf("outcome %s is over %d bytes or holds control characters", k, MaxScalar)
 			}
-		case bool, float64, int, int64, uint, uint64, float32, int32, uint32:
+		case bool, float64, float32, int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
 		default:
 			return fmt.Errorf("outcome %s is not a string, number or boolean", k)
 		}

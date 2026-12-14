@@ -34,8 +34,8 @@ run.End(statusfeed.End{Exit: 0, State: statusfeed.Done, Msg: "api serves 2.4.1 i
 	Outcome: map[string]any{"verdict": "serving"}})
 ```
 
-- With no `STATUS_FEED_DIR`, or after a failed write, every call still checks its input and writes nothing. A feed never changes the program's output or exit code.
-- `Start` sets `STATUS_FEED_PARENT` so child programs that also write feeds are shown under this run. Use `NoParentEnv` and `ChildEnv` when you build a child's environment yourself.
+- With no `STATUS_FEED_DIR`, or after a failed write, every call still checks its input and writes no feed (terminal reports, when `Options.Terminal` is set, still go out). A feed never changes the program's output or exit code.
+- Child programs that also write feeds show under this run when they inherit `STATUS_FEED_PARENT`: set `Options.ExportParent` to put it in this process's environment, or pass `run.ChildEnv(env)` to each child you start.
 - Set `Options.Terminal` to standard error when it is a terminal, `TERM` is not `dumb` and the command is not printing machine-readable output: the root record and the end then also go to the terminal as OSC 7501 reports.
 - Call `End` just before exiting, with `Idle` when the program was interrupted. A run that never ends is shown as stopped without a report once its process is gone.
 
@@ -43,7 +43,7 @@ run.End(statusfeed.End{Exit: 0, State: statusfeed.Done, Msg: "api serves 2.4.1 i
 
 A host creates a directory (mode `0700`) per session or tab, sets `STATUS_FEED_DIR` in the environment of what it runs, and reads `*.jsonl` there as lines are appended. SPEC.md's "Reading a feed" section has the rules. In Go, `statusfeed.ReadFile` derives a run's state, and `Feed.Condition`, `Feed.Live` and `Feed.Blocked` apply the liveness rules.
 
-A reader in another language tests itself against `testdata/conformance/`: each `<name>.jsonl` comes with the state a reader derives from it in `<name>.expected.json`. Compare everything but each ignored line's `reason`, which is this library's wording.
+A reader in another language tests itself against `testdata/conformance/`: each `<name>.jsonl` comes with the state a reader derives from it in `<name>.expected.json`. Its README says what to compare.
 
 ## The statusfeed command
 

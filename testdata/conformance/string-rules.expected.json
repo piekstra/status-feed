@@ -1,0 +1,69 @@
+{
+  "run": {
+    "feed": "1.0",
+    "run": "20261214T150203Z-shipit-48211-a1b2",
+    "app": "shipit",
+    "pid": 48211,
+    "t": "2026-12-14T15:02:03.120Z"
+  },
+  "records": [
+    {
+      "id": "c",
+      "state": "working",
+      "msg": "family 👨‍👩‍👧 ok",
+      "t": "2026-12-14T15:03:04.000Z"
+    },
+    {
+      "id": "g",
+      "state": "blocked",
+      "kind": "permission",
+      "title": "Gate",
+      "t": "2026-12-14T15:03:05.000Z"
+    }
+  ],
+  "links": [],
+  "actions": [
+    {
+      "id": "g",
+      "label": "Approve",
+      "command": "make deploy",
+      "t": "2026-12-14T15:03:08.000Z"
+    }
+  ],
+  "notes": [],
+  "end": {
+    "exit": 0,
+    "state": "done",
+    "msg": "ok",
+    "outcome": {
+      "verdict": "ok"
+    },
+    "t": "2026-12-14T15:03:10.000Z"
+  },
+  "ignored": [
+    {
+      "line": 2,
+      "reason": "unit goes with done and total"
+    },
+    {
+      "line": 3,
+      "reason": "detail or file is over its limit or holds control characters"
+    },
+    {
+      "line": 4,
+      "reason": "title, msg or unit is over its limit or holds control characters"
+    },
+    {
+      "line": 7,
+      "reason": "command is not one line within its limit, or holds control, bidirectional or invisible characters"
+    },
+    {
+      "line": 8,
+      "reason": "command is not one line within its limit, or holds control, bidirectional or invisible characters"
+    },
+    {
+      "line": 10,
+      "reason": "outcome verdict is over 256 bytes or holds control characters"
+    }
+  ]
+}

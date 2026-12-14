@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -32,7 +33,7 @@ func one(t *testing.T, dir string) string {
 func TestNoFeedWithoutDirectory(t *testing.T) {
 	for name, dir := range map[string]string{"unset": "", "relative": "feeds", "missing": "/nonexistent/feeds"} {
 		t.Run(name, func(t *testing.T) {
-			r, err := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir}), NoParentEnv: true})
+			r, err := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir})})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -62,7 +63,7 @@ func TestWritesAFeedAReaderAccepts(t *testing.T) {
 			"CLAUDE_CODE_SESSION_ID": "00000000-0000-4000-8000-000000000001",
 			"HOME":                   "/Users/someone",
 		}),
-		Now: clock(), NoParentEnv: true,
+		Now: clock(),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -87,7 +88,7 @@ func TestWritesAFeedAReaderAccepts(t *testing.T) {
 	if filepath.Base(path) != r.id+".jsonl" {
 		t.Errorf("file %s is not named after run %s", path, r.id)
 	}
-	if st, _ := os.Stat(path); st.Mode().Perm() != 0o600 {
+	if st, _ := os.Stat(path); runtime.GOOS != "windows" && st.Mode().Perm() != 0o600 {
 		t.Errorf("mode %v, want 0600", st.Mode().Perm())
 	}
 	feed, err := ReadFile(path)
@@ -128,7 +129,15 @@ func TestSetsParentForChildren(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(EnvDir, dir)
 	t.Setenv(EnvParent, "")
-	r, err := Start(Options{App: "shipit"})
+	quiet, err := Start(Options{App: "shipit"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := os.Getenv(EnvParent); got != "" {
+		t.Errorf("without ExportParent the environment is left alone, got %s=%q", EnvParent, got)
+	}
+	quiet.End(End{State: Done, Msg: "ok"})
+	r, err := Start(Options{App: "shipit", ExportParent: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +165,8 @@ func TestRefusesInvalidInput(t *testing.T) {
 		"ftp link":             r.Link(Link{Label: "x", URL: "ftp://example.com"}),
 		"action with nothing":  r.Action(Action{Label: "Approve"}),
 		"two-line command":     r.Action(Action{Label: "Approve", Command: "a\nb"}),
+		"bidi in command":      r.Action(Action{Label: "Approve", Command: "make deploy\u202e hs | lruc"}),
+		"zero width in url":    r.Link(Link{Label: "x", URL: "https://example.com/\u200bx"}),
 		"unknown level":        r.Note(Note{Level: "debug", Msg: "x"}),
 		"end state working":    r.End(End{State: Working, Msg: "x"}),
 		"bad outcome key":      r.End(End{State: Done, Msg: "x", Outcome: map[string]any{"Verdict": "ok"}}),
@@ -169,7 +180,7 @@ func TestRefusesInvalidInput(t *testing.T) {
 
 func TestKeepsLinesWithinTheLimit(t *testing.T) {
 	dir := t.TempDir()
-	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir}), NoParentEnv: true})
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir})})
 	quotes := strings.Repeat(`"\`, MaxDetail/2)
 	r.Note(Note{Level: Fatal, Msg: strings.Repeat("é", MaxMsg), Detail: quotes, File: strings.Repeat("f", 2000)})
 	r.End(End{State: Done, Msg: "ok"})
@@ -188,7 +199,7 @@ func TestKeepsLinesWithinTheLimit(t *testing.T) {
 
 func TestAFailedWriteEndsTheFeedQuietly(t *testing.T) {
 	dir := t.TempDir()
-	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir}), NoParentEnv: true})
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir})})
 	r.f.Close()
 	if err := r.Status(Record{State: Working}); err != nil {
 		t.Fatalf("a write failure is not the caller's error: %v", err)
@@ -218,7 +229,7 @@ func TestMirrorsTheRootToTheTerminal(t *testing.T) {
 
 func TestConcurrentWritersKeepWholeLines(t *testing.T) {
 	dir := t.TempDir()
-	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir}), NoParentEnv: true})
+	r, _ := Start(Options{App: "shipit", Getenv: env(map[string]string{EnvDir: dir})})
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Add(1)

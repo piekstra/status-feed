@@ -132,9 +132,6 @@ func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
 		if err := checkRecord(r); err != nil {
 			return err.Error()
 		}
-		if !textOK(r.Title, MaxTitle, false) || !textOK(r.Msg, MaxMsg, false) || !textOK(r.Unit, MaxUnit, false) {
-			return "title, msg or unit is not one line within its limit"
-		}
 		if r.State == Clear {
 			f.clear(r.ID, records)
 			return ""
@@ -145,15 +142,8 @@ func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
 		if err := strict(line, &l); err != nil {
 			return err.Error()
 		}
-		switch {
-		case !ValidID(l.ID):
-			return fmt.Sprintf("id %q is not a record id", l.ID)
-		case l.Rel != "" && !relToken.MatchString(l.Rel):
-			return fmt.Sprintf("rel %q is outside [a-z0-9_-]{1,32}", l.Rel)
-		case l.Label == "" || !textOK(l.Label, MaxTitle, false):
-			return "label is missing or not one line within its limit"
-		case !ValidURL(l.URL):
-			return "url is not an absolute http or https URL"
+		if err := checkLink(l); err != nil {
+			return err.Error()
 		}
 		for i, old := range f.Links {
 			if old.ID == l.ID && ((l.Rel != "" && old.Rel == l.Rel) || (l.Rel == "" && old.Rel == "" && old.Label == l.Label)) {
@@ -167,17 +157,8 @@ func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
 		if err := strict(line, &a); err != nil {
 			return err.Error()
 		}
-		switch {
-		case !ValidID(a.ID):
-			return fmt.Sprintf("id %q is not a record id", a.ID)
-		case a.Label == "" || !textOK(a.Label, MaxTitle, false):
-			return "label is missing or not one line within its limit"
-		case a.Command == "" && a.URL == "":
-			return "an action needs a command or a url"
-		case !textOK(a.Command, MaxCommand, false):
-			return "command is not one line within its limit"
-		case a.URL != "" && !ValidURL(a.URL):
-			return "url is not an absolute http or https URL"
+		if err := checkAction(a); err != nil {
+			return err.Error()
 		}
 		for i, old := range f.Actions {
 			if old.ID == a.ID {
@@ -191,17 +172,8 @@ func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
 		if err := strict(line, &nt); err != nil {
 			return err.Error()
 		}
-		switch {
-		case !ValidID(nt.ID):
-			return fmt.Sprintf("id %q is not a record id", nt.ID)
-		case checkLevel(nt.Level) != nil:
-			return checkLevel(nt.Level).Error()
-		case nt.Msg == "" || !textOK(nt.Msg, MaxMsg, false):
-			return "msg is missing or not one line within its limit"
-		case !textOK(nt.Detail, MaxDetail, true) || !textOK(nt.File, MaxFile, false):
-			return "detail or file is over its limit or holds control characters"
-		case nt.Line < 0:
-			return "line is below 1"
+		if err := checkNote(nt); err != nil {
+			return err.Error()
 		}
 		f.Notes = append(f.Notes, nt)
 	case "end":
@@ -214,13 +186,8 @@ func (f *Feed) apply(n int, line []byte, records map[string]Record) string {
 		if _, ok := fields["exit"]; !ok {
 			return "end has no exit"
 		}
-		switch {
-		case checkEndState(e.State) != nil:
-			return checkEndState(e.State).Error()
-		case e.Msg == "" || !textOK(e.Msg, MaxMsg, false):
-			return "msg is missing or not one line within its limit"
-		case checkOutcome(e.Outcome) != nil:
-			return checkOutcome(e.Outcome).Error()
+		if err := checkEnd(e); err != nil {
+			return err.Error()
 		}
 		f.End = &e
 	}
@@ -232,27 +199,8 @@ func (f *Feed) applyRun(line []byte) string {
 	if err := strict(line, &r); err != nil {
 		return err.Error()
 	}
-	major, _, ok := strings.Cut(r.Feed, ".")
-	switch {
-	case !ok || major == "":
-		return fmt.Sprintf("feed %q is not MAJOR.MINOR", r.Feed)
-	case major != strings.SplitN(Version, ".", 2)[0]:
-		return fmt.Sprintf("feed major version %s is not one this reader knows", major)
-	case !ValidRunID(r.Run):
-		return fmt.Sprintf("run %q is not a run id", r.Run)
-	case !ValidApp(r.App):
-		return fmt.Sprintf("app %q is outside [A-Za-z0-9_.+-]{1,32}", r.App)
-	case r.PID <= 0:
-		return "pid is missing"
-	case r.Parent != "" && !ValidRunID(r.Parent):
-		return fmt.Sprintf("parent %q is not a run id", r.Parent)
-	case !textOK(r.Title, MaxTitle, false) || !textOK(r.Version, MaxVersion, false):
-		return "title or version is not one line within its limit"
-	}
-	for k, v := range r.Origin {
-		if !textOK(v, MaxOrigin, false) {
-			return fmt.Sprintf("origin %s is not one line within its limit", k)
-		}
+	if err := checkRun(r); err != nil {
+		return err.Error()
 	}
 	f.Run = r
 	return ""

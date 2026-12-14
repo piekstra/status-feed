@@ -66,7 +66,7 @@
     },
     {
       "line": 11,
-      "reason": "title, msg or unit is not one line within its limit"
+      "reason": "title, msg or unit is over its limit or holds control characters"
     },
     {
       "line": 12,
@@ -82,7 +82,7 @@
     },
     {
       "line": 15,
-      "reason": "label is missing or not one line within its limit"
+      "reason": "label is missing, over its limit or holds control characters"
     },
     {
       "line": 16,

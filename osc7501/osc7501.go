@@ -38,8 +38,8 @@ const (
 const (
 	MaxMsg   = 2048
 	MaxTitle = 192
-	maxID    = 128
-	maxDepth = 8
+	MaxID    = 128
+	MaxDepth = 8
 )
 
 var name = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,32}$`)
@@ -64,8 +64,8 @@ func Encode(r Report) (string, error) {
 	default:
 		return "", fmt.Errorf("osc7501: unknown state %q", r.State)
 	}
-	if r.ID != "" && !validID(r.ID) {
-		return "", fmt.Errorf("osc7501: id %q is not slash-joined [A-Za-z0-9_.+-]{1,32} segments within %d bytes and %d levels", r.ID, maxID, maxDepth)
+	if r.ID != "" && !ValidID(r.ID) {
+		return "", fmt.Errorf("osc7501: id %q is not slash-joined [A-Za-z0-9_.+-]{1,32} segments within %d bytes and %d levels", r.ID, MaxID, MaxDepth)
 	}
 	if r.State == Clear && (r.Kind != "" || r.Progress != nil || r.App != "" || r.Title != "" || r.Msg != "") {
 		return "", errors.New("osc7501: clear takes only an id")
@@ -88,7 +88,7 @@ func Encode(r Report) (string, error) {
 			return "", fmt.Errorf("osc7501: progress %d is outside 0 to 100", *r.Progress)
 		}
 	}
-	if r.App != "" && !name.MatchString(r.App) {
+	if r.App != "" && !ValidName(r.App) {
 		return "", fmt.Errorf("osc7501: app %q is outside [A-Za-z0-9_.+-]{1,32}", r.App)
 	}
 	var b strings.Builder
@@ -111,9 +111,15 @@ func Encode(r Report) (string, error) {
 	return b.String(), nil
 }
 
-func validID(id string) bool {
+// ValidID reports whether id is a record id: slash-joined segments of
+// [A-Za-z0-9_.+-]{1,32}, at most MaxID bytes and MaxDepth segments. The
+// empty id, the root record, is valid.
+func ValidID(id string) bool {
+	if id == "" {
+		return true
+	}
 	parts := strings.Split(id, "/")
-	if len(id) > maxID || len(parts) > maxDepth {
+	if len(id) > MaxID || len(parts) > MaxDepth {
 		return false
 	}
 	for _, p := range parts {
@@ -124,25 +130,52 @@ func validID(id string) bool {
 	return true
 }
 
-// text cleans s to one line of at most limit bytes and base64-encodes it.
-// Terminals refuse a report whose decoded text holds a control character.
-func text(s string, limit int) string {
-	s = strings.ToValidUTF8(s, "�")
+// ValidName reports whether s fits the protocol's app and id-segment
+// grammar, [A-Za-z0-9_.+-]{1,32}.
+func ValidName(s string) bool { return name.MatchString(s) }
+
+// Control reports whether r is a C0 or C1 control character, which no
+// decoded text may hold.
+func Control(r rune) bool { return r < 0x20 || (r >= 0x7f && r <= 0x9f) }
+
+// Bidi reports whether r is a bidirectional embedding, override or isolate
+// control, which can make displayed text read differently from its bytes.
+func Bidi(r rune) bool { return (r >= 0x202a && r <= 0x202e) || (r >= 0x2066 && r <= 0x2069) }
+
+// Clean makes s one line of at most limit bytes: control characters become
+// spaces, bidirectional controls are dropped, whitespace collapses, and text
+// over the limit is cut at a character boundary to end in an ellipsis.
+func Clean(s string, limit int) string {
+	s = strings.ToValidUTF8(s, "\uFFFD")
 	s = strings.Map(func(r rune) rune {
-		if r < 0x20 || (r >= 0x7f && r <= 0x9f) {
+		switch {
+		case Bidi(r):
+			return -1
+		case Control(r):
 			return ' '
 		}
 		return r
 	}, s)
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > limit {
-		const ellipsis = "…"
-		n := limit - len(ellipsis)
-		for n > 0 && !utf8.RuneStart(s[n]) {
-			n--
-		}
-		s = s[:n] + ellipsis
+	return Cut(strings.Join(strings.Fields(s), " "), limit)
+}
+
+// Cut shortens s to at most limit bytes at a character boundary, ending in
+// an ellipsis when it cuts.
+func Cut(s string, limit int) string {
+	if len(s) <= limit {
+		return s
 	}
+	const ellipsis = "…"
+	n := limit - len(ellipsis)
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + ellipsis
+}
+
+// text cleans s and base64-encodes it for a report.
+func text(s string, limit int) string {
+	s = Clean(s, limit)
 	if s == "" {
 		return ""
 	}

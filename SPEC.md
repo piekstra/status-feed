@@ -31,7 +31,7 @@ A program that finds no feed carries on unchanged: it MUST NOT print anything ab
 ## Files
 
 - Each run writes one file, `<run>.jsonl`, directly in `STATUS_FEED_DIR`.
-- `<run>` is the run id: 1 to 64 characters from `[A-Za-z0-9_.-]`, not starting with `.`. It MUST be unique in the directory. The RECOMMENDED form is `<UTC time as YYYYMMDDThhmmssZ>-<app>-<pid>-<4 or more random hex digits>`, which sorts by start time.
+- `<run>` is the run id: 1 to 64 characters from `[A-Za-z0-9_.-]`, not starting with `.`. It MUST be unique in the directory. The RECOMMENDED form is `<UTC time as YYYYMMDDThhmmssZ>-<app>-<pid>-<4 or more random hex digits>` with each `+` in `<app>` replaced by `_`, which sorts by start time.
 - The writer creates the file with exclusive create (`O_CREAT|O_EXCL`), mode `0600`, and opens it for appending. If the name exists, it picks another id.
 - Only the process that created the file writes to it. A writer never truncates, renames or deletes a feed file.
 - Each line is one UTF-8 JSON object followed by one line feed (`\n`), written with a single `write` call. JSON encoding keeps line feeds out of the object.
@@ -48,11 +48,18 @@ Every line has:
 
 The first line is a `run` line. The last line of a run that ended normally is an `end` line. Lines are in the order they were written.
 
-### Text
+### Strings
 
-`title`, `msg`, `label` and `unit` are UTF-8 text with no control characters (U+0000 to U+001F and U+007F to U+009F). A writer replaces each control character with a space, collapses runs of whitespace to one space, trims the ends, and cuts text over its limit at a character boundary so it ends with `…` within the limit. A host renders every text field as text, never as markup.
+Every string value in a feed, in every type and key (`origin` and `outcome` values included), is UTF-8 with:
 
-`detail` follows the same rules except that it may contain line feeds and tabs.
+- no control characters, U+0000 to U+001F and U+007F to U+009F, except that `detail` may contain line feeds and tabs;
+- no bidirectional embedding, override or isolate controls, U+202A to U+202E and U+2066 to U+2069, which can make text display differently from its bytes.
+
+`command` and `url` also contain no invisible format characters at all (Unicode category Cf, such as U+200B), so what a person reads is what runs or opens.
+
+A reader ignores a line with a string that breaks these rules, and ignores the whole file when it is the `run` line. A writer cleans the text fields (`title`, `msg`, `label`, `unit`, `detail`): it replaces each control character with a space, drops bidirectional controls, collapses runs of whitespace to one space (keeping a `detail`'s line feeds and tabs), trims the ends, and cuts text over its limit at a character boundary so it ends with `…` within the limit. It refuses a `command` or `url` that breaks the rules rather than changing it.
+
+A host renders every string as text, never as markup, and SHOULD show any remaining invisible format characters visibly or drop them.
 
 ### Record ids
 
@@ -70,7 +77,7 @@ The first line of every feed.
 | `version` | no | The program's version, at most 64 bytes |
 | `title` | no | What this run does, for a person, at most 192 bytes |
 | `pid` | yes | The writer's process id |
-| `parent` | no | The value of `STATUS_FEED_PARENT` when the run began |
+| `parent` | no | The value of `STATUS_FEED_PARENT` when the run began; a run id |
 | `origin` | no | An object holding the values of these environment variables when set, keyed by name: `TRACEPARENT`, `CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`, `CODEX_TOOL_CALL_ID`. Each value at most 256 bytes. A host uses them to tie the run to an agent's session or tool call |
 
 ```json
@@ -88,7 +95,7 @@ One OSC 7501 record.
 | `kind` | no | With `blocked` only: `permission`, `question` or `auth` |
 | `progress` | no | With `working` or `blocked` only: an integer from 0 to 100. Absent means not known |
 | `done`, `total` | no | With `working` or `blocked` only, both or neither: integers with `0 <= done <= total` and `total > 0`, such as 3 of 5 tasks |
-| `unit` | no | What `done` and `total` count, at most 32 bytes |
+| `unit` | no | With `done` and `total` only: what they count, at most 32 bytes |
 | `title` | no | A short label for the record, at most 192 bytes |
 | `msg` | no | What the record is doing now, one line, at most 2048 bytes |
 
@@ -113,7 +120,7 @@ A place to look: the workflow run, a dashboard, a pull request.
 | `label` | yes | What a person would click, at most 192 bytes |
 | `url` | yes | An absolute `https` or `http` URL, at most 2048 bytes |
 
-Links add up. A link with the same `id` and `rel` as an earlier one replaces it; without `rel`, one with the same `id` and `label` replaces it.
+Links add up. A link with the same `id` and `rel` as an earlier one replaces it. A link without `rel` replaces an earlier one with the same `id` and `label` that also has no `rel`.
 
 ### `action`
 
@@ -123,7 +130,7 @@ What would unblock a blocked record.
 |---|---|---|
 | `id` | no | The record it unblocks; absent for the root record |
 | `label` | yes | The action in a few words, at most 192 bytes |
-| `command` | one of these | A command the user may run exactly as shown: one line with no control characters, at most 2048 bytes. Writers do not collapse its whitespace |
+| `command` | one of these | A command the user may run exactly as shown, at most 2048 bytes (see Strings). Writers do not change it |
 | `url` | one of these | An absolute `https` or `http` URL where the user acts |
 
 An action applies while its record is `blocked`. A later action for the same id replaces the earlier one. A host SHOULD show an action only while its record is blocked, and MUST NOT run its command or open its URL unless the user asks it to.
@@ -181,6 +188,7 @@ The host owns the directory and decides how long files stay. A host SHOULD remov
 - The host creates the directory with mode `0700`; writers create files with mode `0600`.
 - A host opens feed files without following symbolic links and ignores files its user does not own.
 - Writers MUST NOT put secrets, credentials, tokens or personal data in any field, including a command in an `action`.
+- A feed's writer may be a sandboxed program, and a host shows its `command` to a person who may run it outside the sandbox. The string rules keep what is displayed and what is copied the same; a host SHOULD still say which run asks for it.
 - A feed is untrusted input. A host renders text as text, opens only `https` and `http` URLs, and never runs a command on its own.
 
 ## Versioning
@@ -195,4 +203,4 @@ A writer whose standard error is a terminal MAY also send OSC 7501 reports there
 
 ## Conformance
 
-`testdata/conformance/` holds feeds and the state a reader derives from each (`<name>.jsonl` and `<name>.expected.json`): records, links, actions, notes, the end, and which lines were ignored and why. A reader in any language can test itself against them. Liveness is not part of them, since it depends on processes.
+`testdata/conformance/` holds feeds and the state a reader derives from each (`<name>.jsonl` and `<name>.expected.json`): records, links, actions, notes, the end, and which lines were ignored. A reader in any language can test itself against them; [testdata/conformance/README.md](testdata/conformance/README.md) describes the expected state and what to compare. Liveness is not part of them, since it depends on processes.

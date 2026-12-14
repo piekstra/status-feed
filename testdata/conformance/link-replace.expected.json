@@ -1,0 +1,35 @@
+{
+  "run": {
+    "feed": "1.0",
+    "run": "20261214T150203Z-shipit-48211-a1b2",
+    "app": "shipit",
+    "pid": 48211,
+    "t": "2026-12-14T15:02:03.120Z"
+  },
+  "records": [],
+  "links": [
+    {
+      "id": "api",
+      "rel": "run",
+      "label": "Logs",
+      "url": "https://example.com/runs/1",
+      "t": "2026-12-14T15:03:01.000Z"
+    },
+    {
+      "id": "api",
+      "label": "Logs",
+      "url": "https://example.com/logs/2",
+      "t": "2026-12-14T15:03:03.000Z"
+    },
+    {
+      "id": "web",
+      "label": "Logs",
+      "url": "https://example.com/logs/web",
+      "t": "2026-12-14T15:03:04.000Z"
+    }
+  ],
+  "actions": [],
+  "notes": [],
+  "end": null,
+  "ignored": []
+}

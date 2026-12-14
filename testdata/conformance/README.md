@@ -1,0 +1,34 @@
+# Conformance fixtures
+
+Each `<name>.jsonl` is a feed. `<name>.expected.json` is the state a reader derives from it under [SPEC.md](../../SPEC.md)'s "Reading a feed" rules, without liveness, which depends on processes.
+
+## The expected state
+
+A file a reader ignores whole (its first line is not a valid `run` line, or names an unknown major version) expects one key:
+
+```json
+{"not_feed": "<why>"}
+```
+
+Any other file expects:
+
+| Key | Value |
+|---|---|
+| `run` | The `run` line's keys as written |
+| `records` | The records left after every `status` line, sorted by `id` in byte order, the root record (no `id`) first. Each is the record's last `status` line as written, `type` left out |
+| `links` | Links in the order each was first added; a replacing link takes the place of the one it replaces |
+| `actions` | The latest action per `id`, in the order each `id` first had one |
+| `notes` | Notes in line order |
+| `end` | The `end` line, `type` left out, or `null` |
+| `ignored` | Every line ignored for breaking a rule: `{"line": <1-based>, "reason": "<why>"}`, in line order. Lines of unknown types are not listed |
+| `partial` | `true` when the last line had no line feed and was left unread; absent otherwise |
+
+Optional keys a line did not carry are absent, as in the feed. `t` stays on every entry.
+
+## What to compare
+
+Compare everything except two strings that are this library's wording, not part of the format: each `ignored[].reason`, and the text of `not_feed`. A reader passes when it ignores the same lines and the same files, and derives the same records, links, actions, notes and end.
+
+## Changing them
+
+`go test -run TestConformance -update` rewrites every `.expected.json` from the Go reader. Review the diff against SPEC.md before committing: these files are the format's contract, so a change in them is a change to what every reader must do.

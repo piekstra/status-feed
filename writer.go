@@ -30,10 +30,11 @@ type Options struct {
 	// error when it is a terminal, TERM is not "dumb", and the command is not
 	// printing machine-readable output.
 	Terminal io.Writer
-	// NoParentEnv keeps Start from setting STATUS_FEED_PARENT in this
-	// process's environment. Set it when the program builds its children's
-	// environment itself; ChildEnv then gives the variable to add.
-	NoParentEnv bool
+	// ExportParent sets STATUS_FEED_PARENT to this run in the process's own
+	// environment once the feed opens, so every child started afterwards
+	// inherits it and a host shows that child's run under this one. Without
+	// it, pass ChildEnv's environment to each child that should nest.
+	ExportParent bool
 
 	// Getenv and Now replace os.Getenv and time.Now, for tests.
 	Getenv func(string) string
@@ -117,7 +118,7 @@ func Start(o Options) (*Run, error) {
 	r.mu.Lock()
 	r.write("run", info)
 	r.mu.Unlock()
-	if r.f != nil && !o.NoParentEnv {
+	if r.f != nil && o.ExportParent {
 		os.Setenv(EnvParent, r.id)
 	}
 	return r, nil
@@ -140,7 +141,8 @@ func (r *Run) Enabled() bool {
 	return r.f != nil
 }
 
-// Err is the error that ended the feed early, if one did.
+// Err is the last error writing the feed: one that ended it (a failed
+// write), or a line it skipped (one that could not be kept under MaxLine).
 func (r *Run) Err() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -194,15 +196,8 @@ func (r *Run) Status(rec Record) error {
 // Link records a place to look, for the record l.ID or the whole run.
 func (r *Run) Link(l Link) error {
 	l.Label = Clean(l.Label, MaxTitle)
-	switch {
-	case !ValidID(l.ID):
-		return fmt.Errorf("statusfeed: id %q is not a record id", l.ID)
-	case l.Rel != "" && !relToken.MatchString(l.Rel):
-		return fmt.Errorf("statusfeed: rel %q is outside [a-z0-9_-]{1,32}", l.Rel)
-	case l.Label == "":
-		return errors.New("statusfeed: a link needs a label")
-	case !ValidURL(l.URL):
-		return fmt.Errorf("statusfeed: %q is not an absolute http or https URL", l.URL)
+	if err := checkLink(l); err != nil {
+		return fmt.Errorf("statusfeed: %w", err)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -217,17 +212,8 @@ func (r *Run) Link(l Link) error {
 // line the user can run exactly as shown.
 func (r *Run) Action(a Action) error {
 	a.Label = Clean(a.Label, MaxTitle)
-	switch {
-	case !ValidID(a.ID):
-		return fmt.Errorf("statusfeed: id %q is not a record id", a.ID)
-	case a.Label == "":
-		return errors.New("statusfeed: an action needs a label")
-	case a.Command == "" && a.URL == "":
-		return errors.New("statusfeed: an action needs a command or a URL")
-	case a.Command != "" && !textOK(a.Command, MaxCommand, false):
-		return fmt.Errorf("statusfeed: a command is one line of at most %d bytes", MaxCommand)
-	case a.URL != "" && !ValidURL(a.URL):
-		return fmt.Errorf("statusfeed: %q is not an absolute http or https URL", a.URL)
+	if err := checkAction(a); err != nil {
+		return fmt.Errorf("statusfeed: %w", err)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -243,15 +229,8 @@ func (r *Run) Note(n Note) error {
 	n.Msg = Clean(n.Msg, MaxMsg)
 	n.Detail = CleanDetail(n.Detail, MaxDetail)
 	n.File = Clean(n.File, MaxFile)
-	switch {
-	case !ValidID(n.ID):
-		return fmt.Errorf("statusfeed: id %q is not a record id", n.ID)
-	case checkLevel(n.Level) != nil:
-		return fmt.Errorf("statusfeed: %w", checkLevel(n.Level))
-	case n.Msg == "":
-		return errors.New("statusfeed: a note needs a message")
-	case n.Line < 0:
-		return errors.New("statusfeed: a line number starts at 1")
+	if err := checkNote(n); err != nil {
+		return fmt.Errorf("statusfeed: %w", err)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -267,13 +246,7 @@ func (r *Run) Note(n Note) error {
 // failed, Idle when it was interrupted. Later calls do nothing.
 func (r *Run) End(e End) error {
 	e.Msg = Clean(e.Msg, MaxMsg)
-	if err := checkEndState(e.State); err != nil {
-		return fmt.Errorf("statusfeed: %w", err)
-	}
-	if e.Msg == "" {
-		return errors.New("statusfeed: an end needs a message")
-	}
-	if err := checkOutcome(e.Outcome); err != nil {
+	if err := checkEnd(e); err != nil {
 		return fmt.Errorf("statusfeed: %w", err)
 	}
 	r.mu.Lock()
@@ -299,6 +272,8 @@ func (r *Run) write(kind string, v any) {
 	}
 	line, err := encode(kind, v)
 	if err != nil {
+		// One line that cannot fit is skipped; the feed stays open.
+		r.err = err
 		return
 	}
 	if _, err := r.f.Write(line); err != nil {
