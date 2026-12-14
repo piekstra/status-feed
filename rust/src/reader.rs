@@ -661,6 +661,23 @@ mod tests {
         assert_eq!(cause.as_deref(), Some("x"));
     }
 
+    #[test]
+    fn every_read_error_message_starts_with_statusfeed() {
+        for (e, want) in [
+            (
+                ReadError::NotFeed("x".into()),
+                "statusfeed: not a status feed: x",
+            ),
+            (ReadError::Refused("y"), "statusfeed: refused to open: y"),
+            (
+                ReadError::Io(io::Error::other("z")),
+                "statusfeed: reading the feed failed",
+            ),
+        ] {
+            assert_eq!(e.to_string(), want);
+        }
+    }
+
     const RUN: &str = r#"{"type":"run","t":"2026-12-14T15:02:03.120Z","feed":"1.0","run":"r1","app":"shipit","pid":1}"#;
 
     #[test]
